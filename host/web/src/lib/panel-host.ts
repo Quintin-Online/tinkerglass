@@ -100,7 +100,7 @@ export class PanelSession {
   private closing: Promise<void> | null = null;
   private streamReading = false;
   private streamWriting = false;
-  private capture: { id: number; source: PanelCaptureSource; reader: ReadableStreamDefaultReader<VideoFrame>; inFlight: number } | null = null;
+  private capture: { id: number; source: PanelCaptureSource; reader: ReadableStreamDefaultReader<VideoFrame>; inFlight: number; bitmaps: boolean } | null = null;
   /** The capture whose start is waiting for the browser, and whether the panel stopped it meanwhile. */
   private captureOpening: number | null = null;
   private captureCancelled = false;
@@ -251,7 +251,7 @@ export class PanelSession {
         } finally { this.captureOpening = null; }
         if (this.closed) { source.stop(); throw new Error("panel closed"); }
         if (this.captureCancelled) { source.stop(); throw new Error("capture stopped"); }
-        this.capture = { id: id as number, source, reader: source.frames.getReader(), inFlight: 0 };
+        this.capture = { id: id as number, source, reader: source.frames.getReader(), inFlight: 0, bitmaps: false };
         void this.pump(this.capture);
         // the panel's clock differs from this page's: it needs the origin to compare frame timestamps
         return { frameRate: source.frameRate, timeOrigin: performance.timeOrigin };
@@ -274,14 +274,27 @@ export class PanelSession {
         if (this.capture !== capture) { value.close(); break; }
         // a panel that does not receive frames must not make this page queue them
         if (capture.inFlight >= MAX_CAPTURE_IN_FLIGHT) { value.close(); continue; }
-        try { this.emit({ version: 1, event: "capture.frame", capture: capture.id, frame: value }, [value]); }
-        catch (error) { value.close(); throw error; }
+        try {
+          if (capture.bitmaps) {
+            const { timestamp, duration } = value, bitmap = await createImageBitmap(value);
+            value.close();
+            if (this.capture !== capture) { bitmap.close(); break; }
+            this.emit({ version: 1, event: "capture.frame", capture: capture.id, frame: bitmap, timestamp, duration }, [bitmap]);
+          } else this.emit({ version: 1, event: "capture.frame", capture: capture.id, frame: value }, [value]);
+        } catch (error) { value.close(); throw error; }
         capture.inFlight++;
       }
     } catch { /* the panel went away, or the capture failed: both end it */ }
     if (this.capture !== capture) return;
     this.stopCapture();
     try { this.emit({ version: 1, event: "capture.end", capture: capture.id }, []); } catch { /* the panel went away */ }
+  }
+
+  /** The panel could not take the frames as they are (some browsers refuse a screen capture's frames across the sandbox): send bitmaps. */
+  useBitmaps(id: unknown): void {
+    if (!this.capture || this.capture.id !== id) return;
+    this.capture.bitmaps = true;
+    this.capture.inFlight = 0;
   }
 
   /** The panel received a frame of this capture. */
@@ -353,6 +366,10 @@ export class PanelHost {
   private async receive(message: unknown): Promise<void> {
     if (!this.closed && isRecord(message) && message.version === 1 && message.event === "capture.received") {
       this.session.frameReceived(message.capture);
+      return;
+    }
+    if (!this.closed && isRecord(message) && message.version === 1 && message.event === "capture.bitmap") {
+      this.session.useBitmaps(message.capture);
       return;
     }
     if (this.closed || !isRecord(message) || message.version !== 1 ||

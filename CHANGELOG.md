@@ -52,6 +52,8 @@ Newest first.
 
 ### Web app and CLI
 
+- A panel's screen capture works in a Chrome that refuses the captured frames across the panel's sandbox (the panel closed with
+  "panel connection closed"): the panel asks the app for bitmaps instead.
 - The banners at the top of the page can be closed; the browser remembers which ones.
 - The mods page without goggles chooses platform and version apart, filters by platform, shows
   G3/N3 badges and screenshots, and sorts by stars by default.

@@ -387,6 +387,31 @@ test("a panel that does not acknowledge frames gets a bounded number of them", a
   } finally { await f.host.close(); f.port.close(); }
 });
 
+test("after the panel asks for bitmaps, frames go as bitmaps with their timestamps", async () => {
+  const closed: number[] = [];
+  let send!: (frame: VideoFrame) => void;
+  const made: unknown[] = [];
+  const original = globalThis.createImageBitmap;
+  globalThis.createImageBitmap = (async (frame: VideoFrame) => { const bitmap = new ArrayBuffer(8); made.push(frame); return bitmap; }) as unknown as typeof createImageBitmap;
+  const f = fixture(undefined, undefined, undefined, false, undefined, async () => captureSource([], (enqueue) => { send = enqueue; }));
+  try {
+    assert.equal((await f.request("capture.start", start(3))).ok, true);
+    send(fakeFrame(closed, 0));
+    await settle();
+    // a request for another capture changes nothing
+    f.port.postMessage({ version: 1, event: "capture.bitmap", capture: 9 });
+    f.port.postMessage({ version: 1, event: "capture.bitmap", capture: 3 });
+    await settle();
+    send(Object.assign(fakeFrame(closed, 1), { timestamp: 42, duration: null }));
+    await settle();
+    assert.equal(made.length, 1);
+    assert.deepEqual(closed, [1]);
+    const last = f.events.at(-1)!;
+    assert.deepEqual([last.event, last.capture, last.timestamp, last.duration], ["capture.frame", 3, 42, null]);
+    assert.ok(last.frame instanceof ArrayBuffer);
+  } finally { globalThis.createImageBitmap = original; await f.host.close(); f.port.close(); }
+});
+
 test("a capture the browser refuses is an error and leaves no capture running", async () => {
   let refuse = true;
   const f = fixture(undefined, undefined, undefined, false, undefined, async () => {
