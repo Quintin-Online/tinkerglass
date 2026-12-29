@@ -53,7 +53,7 @@ tinkerglass off on the goggles (the settings menu), from the app, or with BACK a
 
 **Suspect** = the module whose `tg_mod_init` was running when the process died (breadcrumb), else
 the library that contains the crash address (best effort, recorded by the loader's signal
-handler).
+handler), else, without a crash, the first module that did not start.
 
 ## Boot start (opt-in)
 
@@ -160,6 +160,7 @@ the normal ADB control link. This is **validated on hardware** from stock goggle
 | Item | Status |
 |---|---|
 | tgd install transaction, boot decisions, supervisor, fallback, directory tree | host tests (`device/runtime/tgd/test`, `host/core/test`) |
+| A module that refuses to start is named as the suspect | host-tested (`device/runtime/loader/test/init.test.ts`, `device/runtime/tgd/test/tgd-boot.test.ts`); **not yet validated** on hardware |
 | TS planner ↔ C index parser | host test |
 | Schema 3 platform / firmware compatibility gate | host-tested, including rejection before device operations; uses the build's fixed platform target, not device detection; **not yet validated** on hardware |
 | Retaining declared screenshots from local mod ZIPs across installs | host-tested; **not yet validated** on hardware |

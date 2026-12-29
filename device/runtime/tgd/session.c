@@ -185,16 +185,17 @@ static void mod_of_path(const char *path, char *out, size_t n) {
 }
 
 /* Most likely culprit of a death: the module whose init was running, else the
- * library the crash address was in. */
+ * library the crash address was in, else (no crash) the module that did not start. */
 static void find_suspect(char *suspect, size_t n, char *detail, size_t dn) {
-    char p[TGC_PATH_MAX], buf[512];
+    char p[TGC_PATH_MAX], bc[512], buf[512];
     snprintf(suspect, n, "unknown");
     detail[0] = 0;
     runf(p, sizeof p, TG_FILE_BREADCRUMB);
-    if (tgc_read(p, buf, sizeof buf) > 0 && !strncmp(buf, "init ", 5)) {
-        buf[strcspn(buf, "\n")] = 0;
-        mod_of_path(buf + 5, suspect, n);
-        snprintf(detail, dn, "died during init of %s", buf + 5);
+    if (tgc_read(p, bc, sizeof bc) <= 0) bc[0] = 0;
+    bc[strcspn(bc, "\n")] = 0;
+    if (!strncmp(bc, "init ", 5)) {
+        mod_of_path(bc + 5, suspect, n);
+        snprintf(detail, dn, "died during init of %s", bc + 5);
         return;
     }
     runf(p, sizeof p, TG_FILE_CRASH);
@@ -208,6 +209,11 @@ static void find_suspect(char *suspect, size_t n, char *detail, size_t dn) {
             mod_of_path(path, suspect, n);
         }
         snprintf(detail, dn, "%s", buf);
+        return;
+    }
+    if (!strncmp(bc, "refused ", 8)) {
+        mod_of_path(bc + 8, suspect, n);
+        snprintf(detail, dn, "%s did not start (see the log)", bc + 8);
     }
 }
 
