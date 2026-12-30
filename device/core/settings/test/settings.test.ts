@@ -1554,6 +1554,21 @@ test("an app starts only once the page it came from is saved, however long the s
   assert.deepEqual(reopened(r)[0], ["Tuner", true, "Channels"]);
 });
 
+test("a page that cannot be saved does not leave an older one to come back", async () => {
+  for (const [why, target] of [["the file cannot be made", "/nowhere/file"], ["the storage is full", "/dev/full"]]) {
+    const r = withMenu(tuner, validateManifest({ ...tuner, id: "second", name: "Two" }));
+    run(r, `${RAIL},DOWN,OK,OK`);
+    assert.equal(launched(r), "second.1\n", "the older page");
+    const { p, ended } = started(r, "-");
+    symlinkSync(target, `${remember(r)}.tmp.${p.pid}`);
+    p.stdin.write("OK\nUP\nOK\nOK\n");   // it opens on Mods, at the row of the older page
+    assert.equal(await ended, 0);
+    assert.deepEqual(launched(r).trim().split("\n").sort(), ["second.1", "tuner.1"], "the app starts all the same");
+    assert.deepEqual(readdirSync(dirname(remember(r))).filter((f) => f.startsWith("settings.remember")), [], "nothing is left of it");
+    assert.deepEqual(reopened(r), [["Home", false, undefined]], why);
+  }
+});
+
 test("a remembered page that does not fit is not opened, a row that does not is moved to one that does", () => {
   const r = tunerRoot();
   const opens = (line: string, keys = "") => {
