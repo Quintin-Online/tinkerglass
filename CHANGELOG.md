@@ -59,6 +59,12 @@ Newest first.
   version you apply stays until you choose Update on its card; the browser remembers it.
 - The install page adds the mods that a chosen mod needs, and says before Apply which mods cannot be together or are missing.
   An update that does not fit the other mods is not included by itself; its card says why.
+- While goggles with tinkerglass are connected, the header has My goggles and Mods in place of App. What you chose under Mods stays
+  while you switch between them, and unsaved mod settings are asked about before you leave them.
+- On a phone, a bar at the bottom of the Mods page counts the pending changes and opens them as a sheet, and My goggles has a
+  dropdown in place of the list of mods.
+- An install that fails keeps the chosen changes, so they can be applied again. When a mod most likely caused it, or the mods
+  stopped after a crash, "Apply without" that mod switches it off on the Mods page, with the mods that need it.
 
 ### Web app and CLI
 
