@@ -62,6 +62,8 @@ Newest first.
 
 ### Web app and CLI
 
+- `tg dev open network` starts the network switch again (it is core.network's since the move), and `tg dev open` with an app that is
+  not installed is an error instead of "started".
 - When an installed mod was built with a newer SDK than the tinkerglass being installed, the error names the mod, and `tg install`
   the option that leaves it out.
 - The banners at the top of the page can be closed; the browser remembers which ones.
