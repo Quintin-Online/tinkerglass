@@ -279,7 +279,8 @@ There is no per-mod quarantine. Any failure ends in the stock UI, and the logs s
 most likely responsible:
 
 - the loader writes a breadcrumb (`run/breadcrumb`) before each mod init; a death during init
-  names that mod;
+  names that mod. After the inits it names the first module that did not start (its init said no,
+  its SDK does not fit), the suspect when the start never becomes healthy;
 - a best-effort crash handler in the loader records the faulting address and the library that
   contains it (`run/crash`, with its process and time), then chains to the previous handler;
 - `tgd` copies both into `state/last_crash` (removed again when a later start is healthy) and the log; the web app shows "tinkerglass stopped after a

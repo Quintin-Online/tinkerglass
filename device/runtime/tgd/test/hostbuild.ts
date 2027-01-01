@@ -123,7 +123,8 @@ trap 'echo "stop pid=$$" >> "$R/link.log"; exit 0' TERM
 while [ -d "$R" ]; do sleep 0.05; done
 `;
 
-// Fake UI. Behaviour from $TG_ROOT/ui.mode: ok | crash | crash-in-init | silent | late-crash | report-then-crash
+// Fake UI. Behaviour from $TG_ROOT/ui.mode: ok | crash | crash-in-init | refuses (a module) |
+// refuses-then-crash (elsewhere, recorded for the process in $TG_ROOT/ui.crashpid, else its own) | silent | late-crash | report-then-crash
 // (both report healthy modules; late-crash crashes after a second, report-then-crash once $TG_ROOT/ui.crash exists, as that says:
 // the arguments of dying.c, built by buildDying)
 // | held (modules loaded but no frame drawn until $TG_ROOT/ui.draw exists).
@@ -136,6 +137,11 @@ trap 'if [ -f "$R/ui.onstop" ]; then . "$R/ui.onstop"; rm -f "$R/ui.onstop"; fi;
 case "$(cat "$R/ui.mode" 2>/dev/null)" in
   crash) kill -SEGV $$ ;;
   crash-in-init) echo "init $R/vendor/tinkerglass/vX/mods/bad/bad.so" > "$RUN/breadcrumb"; kill -SEGV $$ ;;
+  refuses) echo "refused $R/vendor/tinkerglass/vX/mods/bad/bad.so" > "$RUN/breadcrumb"
+           echo "pid=$$ loaded=$((TG_EXPECT - 1)) expected=$TG_EXPECT frames=12 t=30" > "$RUN/health" ;;
+  refuses-then-crash) echo "refused $R/vendor/tinkerglass/vX/mods/bad/bad.so" > "$RUN/breadcrumb"
+           echo "pid=$(cat "$R/ui.crashpid" 2>/dev/null || echo $$) at=0 sig=11 pc=0x1 addr=0x0 lib=$R/vendor/tinkerglass/vX/mods/other/other.so" > "$RUN/crash"
+           kill -SEGV $$ ;;
   silent) ;;
   late-crash) echo "pid=$$ loaded=$TG_EXPECT expected=$TG_EXPECT frames=12 t=10" > "$RUN/health"; sleep 1; kill -SEGV $$ ;;
   report-then-crash) echo "pid=$$ loaded=$TG_EXPECT expected=$TG_EXPECT frames=12 t=10" > "$RUN/health"

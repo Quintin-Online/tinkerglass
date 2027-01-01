@@ -388,6 +388,31 @@ describe("boot", () => {
     assert.equal(read(r, "data/tinkerglass/state/attempts").trim(), "1");
   });
 
+  test("a module that refuses to start is the suspect of the start that never becomes healthy", async () => {
+    const r = makeRoot();
+    installArmed(r);
+    writeFileSync(join(r.dir, "ui.mode"), "refuses");
+    assert.equal(await exited(session(r, "boot")), 1);
+    assert.match(read(r, "data/tinkerglass/state/last_crash"), /not healthy after .*; suspect=bad; .*bad\.so did not start/);
+  });
+
+  test("a crash after a module refused to start names the library that crashed, not that module", async () => {
+    const r = makeRoot();
+    installArmed(r);
+    writeFileSync(join(r.dir, "ui.mode"), "refuses-then-crash");
+    assert.equal(await exited(session(r, "boot")), 1);
+    assert.match(read(r, "data/tinkerglass/state/last_crash"), /killed by signal 11; suspect=other; sig=11 .*other\.so\n$/);
+  });
+
+  test("the crash record of a child of the UI names no suspect for the UI", async () => {
+    const r = makeRoot();
+    installArmed(r);
+    writeFileSync(join(r.dir, "ui.mode"), "refuses-then-crash");
+    writeFileSync(join(r.dir, "ui.crashpid"), "1\n");
+    assert.equal(await exited(session(r, "boot")), 1);
+    assert.match(read(r, "data/tinkerglass/state/last_crash"), /killed by signal 11; suspect=bad; .*bad\.so did not start/);
+  });
+
   test("crash loop falls back to stock and names the suspect", async () => {
     const r = makeRoot();
     installArmed(r);

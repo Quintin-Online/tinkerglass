@@ -53,7 +53,7 @@ tinkerglass off on the goggles (the settings menu), from the app, or with BACK a
 
 **Suspect** = the module whose `tg_mod_init` was running when the process died (breadcrumb), else
 the library that contains the crash address (best effort, recorded by the loader's signal
-handler).
+handler), else, without a crash, the first module that did not start.
 
 ## Boot start (opt-in)
 
@@ -149,6 +149,7 @@ Paths starting with `tinkerglass-mod-<id>` are in that mod's own repository
 | Item | Status |
 |---|---|
 | tgd install transaction, boot decisions, supervisor, fallback, directory tree | host tests (`device/runtime/tgd/test`, `host/core/test`) |
+| A module that refuses to start is named as the suspect | host-tested (`device/runtime/loader/test/init.test.ts`, `device/runtime/tgd/test/tgd-boot.test.ts`); **validated on hardware** for an install (2026-12-31, one Goggles 3, fw 01.00.1600, a test mod whose init says no): after 48.6 s it had failed with `suspect: tgtest` and was rolled back, and the previous version ran healthy. **Not yet validated**: at power-on, a module of another SDK |
 | TS planner ↔ C index parser | host test |
 | Schema 3 platform / firmware compatibility gate | host-tested, including rejection before device operations; uses the build's fixed platform target, not device detection; **not yet validated** on hardware |
 | Retaining declared screenshots from local mod ZIPs across installs | host-tested; **not yet validated** on hardware |

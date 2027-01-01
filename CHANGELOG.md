@@ -53,6 +53,7 @@ Newest first.
 - A mod whose hook calls itself until the stack is full now leaves a crash record, so the web app and `tg status` can name it.
 - The web app's overview has one button, Stop tinkerglass or Start tinkerglass; Restart tinkerglass is
   under More.
+- When a module refuses to start, the failed start names it as the suspect, so the web app can offer an install without it.
 - The web app's install page lists the pending changes in a panel beside the mods, "When you apply", with Reset. One button
   applies them after the full check, and asks first when the check finds something the panel did not show.
 - The install page shows each mod as a card with one switch: on means the mod is on the goggles after Apply, and a coloured
