@@ -172,7 +172,10 @@ test("the goggles are picked among ADB devices, never a phone; two pairs need a 
   assert.match(among([one, phone, n3]), /^several goggles on ADB \(E3T G1 at usb:5-1\.1; E3T N3 at usb:5-1\.3\): --serial must name one/);
   assert.equal(among([one, phone, n3], "N3"), "connected N3");
   assert.equal(among([one, phone, n3], undefined, undefined, "boot-N3"), "connected N3", "a reconnect finds its pair");
-  assert.equal(among([one, n3], undefined, undefined, "boot-other"), "none of the goggles on ADB are the ones connected at the start");
+  assert.equal(among([one, n3], undefined, undefined, "boot-other"), "the goggles connected at the start are not on ADB");
+  assert.equal(among([phone, n3], undefined, undefined, "boot-G1"), "the goggles connected at the start are not on ADB", "also with one pair left");
+  assert.equal(among([phone, n3], undefined, undefined, "boot-N3"), "connected N3");
+  assert.equal(among([n3], "N3", undefined, "boot-G1"), "the goggles connected at the start are not on ADB");
   assert.match(among([same("5-1.1"), same("5-1.3")], "987654321ABCDEF"), /several goggles on ADB .*usb:5-1\.1.*usb:5-1\.3/);
   assert.equal(among([same("5-1.1"), same("5-1.3")], undefined, undefined, "boot-usb:5-1.3"), "connected usb:5-1.3", "two pairs with one serial");
   assert.equal(among([same("5-1.1"), same("5-1.3")], "usb:5-1.3"), "connected usb:5-1.3");

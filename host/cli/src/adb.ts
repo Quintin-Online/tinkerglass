@@ -231,7 +231,10 @@ export async function connectDevice(serial?: string, platformHint?: string, boot
   if (!adbAvailable()) throw new Error("adb not found: install Android platform-tools (or set $ADB)");
   const want = serial ?? process.env.ANDROID_SERIAL;
   const devs = (await adbDevices()).filter((d) => d.state === "device");
+  const bootOf = (selector: string) => new AdbDevice(selector).sh(`cat ${BOOT_ID}`).then((r) => r.out.trim(), () => "");
   const open = async (selector: string) => {
+    // also of the only one left: nothing may be set up on goggles this command does not work with
+    if (boot && (await bootOf(selector)) !== boot) throw new Error("the goggles connected at the start are not on ADB");
     const dev = new AdbDevice(selector);
     await connected(dev, platformHint);
     return dev;
@@ -255,9 +258,9 @@ export async function connectDevice(serial?: string, platformHint?: string, boot
       + (devs.length ? `, or name it with --serial=<serial> (adb has ${devs.map(adbName).join(", ")})` : ""));
   }
   if (found.length > 1 && boot) {
-    const boots = await Promise.all(found.map((d) => new AdbDevice(adbSelector(d, devs)).sh(`cat ${BOOT_ID}`).then((r) => r.out.trim(), () => "")));
-    found = found.filter((_, i) => boots[i] === boot);
-    if (!found.length) throw new Error("none of the goggles on ADB are the ones connected at the start");
+    const boots = await Promise.all(found.map((d) => bootOf(adbSelector(d, devs))));
+    const same = found.filter((_, i) => boots[i] === boot);
+    found = same.length ? same : found.slice(0, 1);   // refused below
   }
   if (found.length > 1) throw new Error(`several goggles on ADB (${found.map(adbName).join("; ")}): --serial must name one (a usb:<bus>-<port> path does)`);
   return open(adbSelector(found[0], devs));

@@ -503,6 +503,13 @@ test("an update whose stop of the old session reports a failure is rolled back",
   assert.equal(res.status?.session.info?.dir, first.plan.dir, "the result says that the previous version runs again");
 });
 
+/** The link in use goes, with the answer to what it just carried. */
+async function loseLink(f: Fake): Promise<never> {
+  f.dev.servers.at(-1)!.kill();
+  await new Promise((r) => setTimeout(r, 300));
+  throw new Error("the control link is gone");
+}
+
 /** An installed 0.1.0 on goggles that refuse the switch in place, whose link ends with the session as the USB link does, and then
  *  `reconnect` for a new one. */
 async function linkEndsWithTheSession() {
@@ -546,9 +553,11 @@ test("an update whose link ends with the old session goes on looking for the gog
 
 test("an update that finds no link again says what to type, soon and not as a failed health check", async () => {
   const { f, first } = await linkEndsWithTheSession();
+  const lines: string[] = [];
   const res = await install(f.g, await bundle("0.2.0"), { mods: [], bootStart: false },
-    f.opts({ switchTimeoutMs: 300, relinkTimeoutMs: 300, reconnect: () => Promise.reject(new Error("no ADB device")) }));
+    f.opts({ switchTimeoutMs: 300, relinkTimeoutMs: 300, log: (s) => lines.push(s), reconnect: () => Promise.reject(new Error("no ADB device")) }));
   assert.equal(res.ok, false);
+  assert.equal(lines.filter((l) => l === "stop: no ADB device").length, 1, "looked for once: nothing came back that could go again");
   assert.equal(res.rolledBack, false);
   assert.ok(res.error?.startsWith(`stop: no ADB device; no link to the goggles, so ${res.plan.dir} is installed but may not run`), res.error);
   assert.ok(res.error?.includes(`\`tg start\`, or \`tg rollback\` and \`tg start\` for ${first.plan.dir}`), res.error);
@@ -574,12 +583,39 @@ test("a link that goes while the new version starts: it is found running, not st
   const f = await goggles();
   await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: false }, f.opts());
   await f.g.link.stop();
-  const l = f.g.link, start = l.start.bind(l);
   let starts = 0;
-  l.start = async (...a) => { starts++; await start(...a); f.dev.servers.at(-1)!.kill(); await new Promise((r) => setTimeout(r, 300)); throw new Error("start: the control link is gone"); };
-  const res = await install(f.g, await bundle("0.2.0"), { mods: [], bootStart: false }, f.opts());
+  /** counts on every link, and loses the answer of the first */
+  const counted = (g: LinkGoggles) => {
+    const start = g.link.start.bind(g.link);
+    g.link.start = async (...a) => { const said = await start(...a); if (!starts++) await loseLink(f); return said; };
+    return g;
+  };
+  counted(f.g);
+  const res = await install(f.g, await bundle("0.2.0"), { mods: [], bootStart: false }, f.opts({ reconnect: async () => counted(await link(f.dev)) }));
   assert.equal(res.ok, true, res.error);
   assert.equal(starts, 1);
+});
+
+test("a rollback whose start loses its answer: the version runs, and the result does not say otherwise", async () => {
+  const f = await goggles();
+  const first = await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: false }, f.opts());
+  writeFileSync(join(f.root, "ui.mode"), "silent");
+  const start = f.g.link.start.bind(f.g.link);
+  f.g.link.start = async (...a) => { rmSync(join(f.root, "ui.mode")); const said = await start(...a); await loseLink(f); return said; };
+  const res = await install(f.g, await bundle("0.2.0"), { mods: [], bootStart: false }, f.opts({ healthTimeoutMs: 15000 }));
+  assert.equal(res.rolledBack, true);
+  assert.equal(res.status?.session.info?.dir, first.plan.dir);
+  assert.equal(res.todo, undefined, res.error);
+});
+
+test("a rollback whose start loses its answer and the goggles: not known", async () => {
+  const f = await goggles();
+  const first = await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: false }, f.opts());
+  writeFileSync(join(f.root, "ui.mode"), "silent");
+  f.g.link.start = () => loseLink(f);
+  const res = await install(f.g, await bundle("0.2.0"), { mods: [], bootStart: false },
+    f.opts({ healthTimeoutMs: 15000, relinkTimeoutMs: 300, reconnect: () => Promise.reject(new Error("no ADB device")) }));
+  assert.equal(res.todo, `${first.plan.dir} is back but whether it runs is not known (the control link is gone): type \`tg start\` (in the app: Start)`);
 });
 
 test("a rollback whose start fails says that the previous version is back but does not run", async () => {

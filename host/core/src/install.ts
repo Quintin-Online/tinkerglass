@@ -83,6 +83,8 @@ export interface InstallResult {
   error?: string;
   /** the rollback failed or left /vendor writable (also part of error) */
   rollbackError?: string;
+  /** what the user has to do, as nothing runs or that is not known (also part of error) */
+  todo?: string;
   /** set when the health check failed (null: no suspect); absent when a later step failed */
   suspect?: string | null;
 }
@@ -96,6 +98,8 @@ export class Conn {
   g: LinkGoggles;
   /** the goggles accepted a stop that ends the link */
   stopping = false;
+  /** the last `reach` found no link in its time */
+  expired = false;
   private readonly o: SessionOpts;
   constructor(g: LinkGoggles, o: SessionOpts) { this.g = g; this.o = o; }
 
@@ -119,9 +123,11 @@ export class Conn {
   /** As `live`, but it goes on trying: for the steps that must not leave the goggles without mods. `ended`: the link ends now. */
   async reach(why = "the link was lost", ended = false): Promise<LinkGoggles> {
     const end = Date.now() + (this.o.relinkTimeoutMs ?? RELINK_MS);
+    this.expired = false;
     for (let said = ""; ;) {
       try { return ended || this.down ? await this.relink(why, ended) : this.g; } catch (e) {
-        if (!this.o.reconnect || e instanceof StaysEnforcing || Date.now() >= end) throw e;
+        this.expired = Date.now() >= end;
+        if (!this.o.reconnect || e instanceof StaysEnforcing || this.expired) throw e;
         const now = `no link to the goggles yet: ${(e as Error).message}`;
         if (now !== said) this.o.log(said = now);
         await sleep(1000);
@@ -388,7 +394,7 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
     }
   }
   if (!switched) {
-    // twice when the link went meanwhile: the second time by what the goggles say is running
+    // twice when the link went meanwhile and was not already looked for in vain: then by what the goggles say is running
     for (let again = false; ; again = true) {
       let step = "stop";
       try {
@@ -409,7 +415,7 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
           if (!previous) throw e;
           break;
         }
-        if (!again && !(e instanceof StaysEnforcing || e instanceof UsbHeld)) continue;
+        if (!again && !c.expired && !(e instanceof StaysEnforcing || e instanceof UsbHeld)) continue;
         const error = `${failed}; ${adrift(plan.dir, previous)}`;
         log(error);
         if (e instanceof UsbHeld) throw new UsbHeld(error);
@@ -461,7 +467,7 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
   const who = suspect(after);
   const error = `the new version did not become healthy${who ? ` (suspect: ${who})` : ""}${failed && `; ${failed}`}`;
   log(error);
-  let rolledBack = false, rollbackError: string | undefined, notStarted = "", status: TgdStatus | null = null;
+  let rolledBack = false, rollbackError: string | undefined, todo = "", status: TgdStatus | null = null;
   if (previous) {
     log(`rolling back to ${previous}…`);
     try {
@@ -482,13 +488,17 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
         log(await (await c.reach()).link.start(opts.detail));
         status = await startedStatus(c);
       } catch (e) {
-        log(notStarted = `${previous} is back but was not started (${(e as Error).message}): type \`tg start\` (in the app: Start)`);
+        // the answer may be lost and the version run all the same: what the goggles say counts
+        const why = (e as Error).message;
+        status = await c.reach().then(() => startedStatus(c, 5000), () => null);
+        if (status?.session.running) log(`start: ${why}; ${previous} runs all the same`);
+        else log(todo = `${previous} is back but ${status ? "was not started" : "whether it runs is not known"} (${why}): type \`tg start\` (in the app: Start)`);
       }
-    } else notStarted = c.down ? adrift(plan.dir, previous) : `type \`tg rollback\` and \`tg start\` to go back to ${previous} (in the app: Start runs ${plan.dir})`;
-  } else if (c.down) notStarted = adrift(plan.dir, previous);
+    } else todo = c.down ? adrift(plan.dir, previous) : `type \`tg rollback\` and \`tg start\` to go back to ${previous} (in the app: Start runs ${plan.dir})`;
+  } else if (c.down) todo = adrift(plan.dir, previous);
   return {
     ok: false, plan, status: status ?? await c.status().catch(() => null), rolledBack,
-    error: [error, rollbackError, notStarted].filter(Boolean).join("; "), rollbackError, suspect: who,
+    error: [error, rollbackError, todo].filter(Boolean).join("; "), rollbackError, todo: todo || undefined, suspect: who,
   };
 }
 
