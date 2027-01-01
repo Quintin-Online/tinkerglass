@@ -532,11 +532,14 @@ test("a stop comes back when the session has stopped, so that a start right afte
   assert.equal((await reloadSession(f.g, f.opts())).ok, true);
 });
 
-test("a stop whose goggles do not answer afterwards was accepted, and says that it is not known", async () => {
+test("a stop over USB without ADB: the end of the link is the sign, and a start right after it works", async () => {
   const { f } = await linkEndsWithTheSession();
-  const gone = f.opts({ relinkTimeoutMs: 300, reconnect: () => Promise.reject(new Error("adb not found")) });
-  assert.equal(await stopSession(f.g, gone), "stopping; whether they stopped is not known (adb not found)");
-  await assert.rejects(stopSession(f.g, gone), /adb not found/, "but not when nothing took the stop");
+  const t0 = Date.now(), noAdb = f.opts({ reconnect: () => Promise.reject(new Error("no ADB device")) });
+  assert.match(await stopSession(f.g, noAdb), /^stopped/);
+  assert.ok(Date.now() - t0 < 8000, "not looked for long");
+  await assert.rejects(stopSession(f.g, noAdb), /no ADB device/, "but not when nothing took the stop");
+  f.g = await link(f.dev);
+  assert.equal((await reloadSession(f.g, f.opts())).ok, true);
 });
 
 test("an update whose link ends with the old session goes on looking for the goggles, and starts the new version", async () => {

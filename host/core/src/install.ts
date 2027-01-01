@@ -90,6 +90,7 @@ export interface InstallResult {
 }
 
 const STOP_POLL_MS = 500;
+const STOPPED = "stopped; the stock UI comes back";
 /** The goggles are there and only the link went: another program lets go of them, adb starts its server, a cable comes back. */
 const RELINK_MS = 30_000;
 
@@ -151,7 +152,7 @@ export class Conn {
     for (;;) {
       const st = await this.status();
       if (!st) throw new Error("the stop could not be confirmed: the goggles report no installed version");
-      if (!st.session.running) return "stopped; the stock UI is back";
+      if (!st.session.running) return STOPPED;
       if (Date.now() >= end) throw new Error("the session did not stop (see tg logs, or the Logs tab)");
       await sleep(STOP_POLL_MS);
     }
@@ -159,12 +160,13 @@ export class Conn {
 }
 
 /** Stop the mods, and come back once they have: what follows at once (a start) would otherwise meet the old session's link, which
- *  ends with it. Where nothing answers after that (no ADB), the stop was still accepted. */
+ *  ends with it. Without ADB nothing answers then, and the link's end is the sign: tgd ends it first, then the rest. ADB gets two
+ *  seconds, as a server of its own that just started lists no device yet. */
 export async function stopSession(g: LinkGoggles, o: SessionOpts): Promise<string> {
-  const c = new Conn(g, { relinkTimeoutMs: 10_000, ...o });
+  const c = new Conn(g, { relinkTimeoutMs: 2000, ...o });
   try { return await c.stop(o.log); } catch (e) {
     if (!c.down || !c.stopping) throw e;
-    return `stopping; whether they stopped is not known (${(e as Error).message})`;
+    return STOPPED;
   }
 }
 
