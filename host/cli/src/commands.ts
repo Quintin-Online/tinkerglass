@@ -946,7 +946,8 @@ snapOptions(deviceOptions(dev.command("open").description("start a mod's app as 
   .action(act<DeviceOpts & SnapOpts & { args?: string; snap?: string; settle: number }>((r) => {
     const [name] = r.args;
     return withGoggles(r, async ({ dev, g }) => {
-      await launchApp(dev, installedApp(name, await g.readFile(devPath("current", device.files.menu)).then((b) => b && new TextDecoder().decode(b), () => null)), (r.opts.args ?? "").split(/\s+/).filter(Boolean));
+      const menu = await g.readFile(devPath("current", device.files.menu)).then((b) => b && new TextDecoder().decode(b), () => null);
+      await launchApp(dev, installedApp(name, menu), (r.opts.args ?? "").split(/\s+/).filter(Boolean));
       const { snap } = r.opts;
       if (snap) {
         await sleep(r.opts.settle);
