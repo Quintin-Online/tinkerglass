@@ -244,11 +244,15 @@ export async function connectDevice(serial?: string, platformHint?: string, boot
   }
   let found = want ? devs.filter((d) => d.serial === want) : gogglesAmong(devs);
   if (want && !found.length) throw new Error(`device ${want} not connected (adb devices)`);
-  // goggles the handshake named and adb does not know by their product
-  if (!found.length && platformHint && devs.length === 1) found = devs;
+  // goggles the handshake named whose product is none of the contract's: DJI's build property tells them from a phone, which
+  // may be all adb lists while they are still coming back
+  if (!found.length && platformHint) {
+    const dji = await Promise.all(devs.map((d) => new AdbDevice(adbSelector(d, devs)).sh("getprop ro.dji.build.version").then((r) => r.out.trim(), () => "")));
+    found = devs.filter((_, i) => dji[i]);
+  }
   if (!found.length) {
     throw new Error(`no ${devs.length ? "goggles among the ADB devices" : "ADB device"}: connect the goggles and run tg adb to enable ADB`
-      + (devs.length ? ` (adb has ${devs.map(adbName).join(", ")})` : ""));
+      + (devs.length ? `, or name it with --serial=<serial> (adb has ${devs.map(adbName).join(", ")})` : ""));
   }
   if (found.length > 1 && boot) {
     const boots = await Promise.all(found.map((d) => new AdbDevice(adbSelector(d, devs)).sh(`cat ${BOOT_ID}`).then((r) => r.out.trim(), () => "")));

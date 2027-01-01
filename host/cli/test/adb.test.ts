@@ -138,6 +138,7 @@ esac
 case "$3 $4" in
 "get-state ") echo device; exit 0 ;;
 *boot_id*) echo "boot-$2" ;;
+*ro.dji*) [ "$2" = phone ] || echo 10.00.67.17 ;;
 *getprop*) [ "$2" = phone ] && echo raven || echo e3t_zv902 ;;
 esac
 echo "__tg_rc=0"
@@ -160,10 +161,14 @@ test("the goggles are picked among ADB devices, never a phone; two pairs need a 
   const among = (lines: string[], ...args: (string | undefined)[]) => connectAmong(lines, args);
   assert.equal(among([phone, one]), "connected G1");
   assert.equal(among(["tablet unauthorized usb:5-4 transport_id:9", one]), "connected G1");
-  assert.match(among([phone]), /^no goggles among the ADB devices: .*tg adb.*\(adb has Pixel_6_Pro phone at usb:5-1\.2\)$/);
+  assert.match(among([phone]), /^no goggles among the ADB devices: .*tg adb.*, or name it with --serial=<serial> \(adb has Pixel_6_Pro phone at usb:5-1\.2\)$/);
   assert.equal(among([]), "no ADB device: connect the goggles and run tg adb to enable ADB");
   assert.equal(among(["G1 device"]), "connected G1", "an adb that says nothing about it");
-  assert.equal(among([phone], undefined, "zv902"), "connected phone", "goggles that only the handshake knows");
+  assert.match(among([phone], undefined, "zv902"), /^no goggles among the ADB devices/, "tg adb, whose goggles are not back yet");
+  const unknown = "X1             device usb:5-1.4 product:zv999 model:X device:zv999 transport_id:5";
+  assert.match(among([phone, unknown]), /^no goggles among the ADB devices/);
+  assert.equal(among([phone, unknown], undefined, "zv902"), "connected X1", "goggles that only the handshake knows");
+  assert.equal(among([phone, unknown], "X1"), "connected X1");
   assert.match(among([one, phone, n3]), /^several goggles on ADB \(E3T G1 at usb:5-1\.1; E3T N3 at usb:5-1\.3\): --serial must name one/);
   assert.equal(among([one, phone, n3], "N3"), "connected N3");
   assert.equal(among([one, phone, n3], undefined, undefined, "boot-N3"), "connected N3", "a reconnect finds its pair");

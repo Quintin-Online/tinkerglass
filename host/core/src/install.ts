@@ -379,7 +379,8 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
     for (let again = false; ; again = true) {
       let step = "stop";
       try {
-        const now = again ? (await (await c.reach()).status())?.session : undefined;
+        if (again) await c.reach();
+        const now = again ? (await startedStatus(c, 5000))?.session : undefined;   // one that just started says what it runs a moment later
         if (again ? now?.info && now.info.dir !== plan.dir : switching) await c.stop(log).finally(() => opts.stopped?.());
         step = "start";
         if (!now?.running || now.info && now.info.dir !== plan.dir) {
