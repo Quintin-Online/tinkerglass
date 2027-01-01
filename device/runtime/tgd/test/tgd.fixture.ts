@@ -10,7 +10,7 @@ import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
 import { device } from "../../../../host/core/src/contract.ts";
 import { fileURLToPath } from "node:url";
-import { buildHostTgd, fakeEnv, makeFakeRoot } from "./hostbuild.ts";
+import { buildHostTgd, fakeEnv, makeFakeRoot, readIfThere } from "./hostbuild.ts";
 import { describeLeftovers, killAll, leftovers, reap, tmpDir } from "../../../../host/leftovers.ts";
 
 export const { describe, test } = linuxC;
@@ -210,7 +210,7 @@ export function tgd(r: Root, ...args: string[]): TgdResult {
   return res;
 }
 
-export const read = (r: Root, p: string) => (existsSync(join(r.dir, p)) ? readFileSync(join(r.dir, p), "utf8") : "");
+export const read = (r: Root, p: string) => readIfThere(join(r.dir, p));
 export const ctl = (r: Root) => read(r, "props/ctl.log");
 /** The install ID of the receipt, if it is current's. */
 export const installId = (r: Root) => {

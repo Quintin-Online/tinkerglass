@@ -2,7 +2,7 @@
 // $TG_ROOT, simulated properties, mounts and keys) and a fake goggles root
 // with a fake dji_glasses. Shared by the tgd, planner and install tests.
 import { execFileSync } from "node:child_process";
-import { chmodSync, closeSync, ftruncateSync, mkdirSync, openSync, writeFileSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, ftruncateSync, mkdirSync, openSync, readFileSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tgdSources } from "../../../../host/cli/src/build.ts";
 import { gen, genHeader } from "../../../../host/cli/src/gen.ts";
@@ -157,6 +157,12 @@ export function fakeMem(dir: string, words: Record<number, number>) {
 /** /vendor, a fake /system/bin/dji_glasses, the build properties and an enforcing kernel whose
  *  selinux_state is at a matrix address (tgd boot's switch succeeds); where a policy does the
  *  switch, tgd reads the mode from the kernel's own file. */
+/** A file's text, "" when it is absent. Never ask first whether it exists: tgd removes run/session in the middle of a handover. */
+export function readIfThere(path: string): string {
+  try { return readFileSync(path, "utf8"); }
+  catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return ""; throw e; }
+}
+
 /** dying.c for a fake UI in mode report-then-crash. */
 export function buildDying(repo: string, dir: string): void {
   execFileSync("cc", ["-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-I", join(repo, "device/sdk"), "-I", join(repo, "device/runtime/common"), "-o", join(dir, "dying"), join(repo, "device/runtime/tgd/test/dying.c")], { stdio: "inherit" });
