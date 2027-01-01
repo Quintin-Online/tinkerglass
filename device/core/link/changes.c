@@ -198,6 +198,17 @@ void do_stop(const ctx *c, response *r) {
     run_tgd(c, r, argv, 0, 0);
 }
 
+/* The time is taken as right on arrival: the way here and to the program is not lost then. */
+void do_clock(const ctx *c, const tinkerglass_control_v1_SetClock *q, response *r) {
+    char bin[TGC_PATH_MAX], utc[24], zone[16], when[24];
+    if (need_tgd(r, bin, sizeof bin) < 0) return;
+    snprintf(utc, sizeof utc, "%lld", (long long)q->utc_ms);
+    snprintf(zone, sizeof zone, "%d", (int)q->zone_min);
+    snprintf(when, sizeof when, "%lld", (long long)c->at);
+    char *argv[] = { bin, "clock", utc, zone, when, NULL };
+    run_tgd(c, r, argv, 0, 0);
+}
+
 static int tgd1(const ctx *c, response *r, const char *bin, const char *a1, const char *a2, int writing) {
     char *argv[] = { (char *)bin, (char *)a1, (char *)a2, NULL };
     return run_tgd(c, r, argv, 0, writing);
@@ -423,6 +434,12 @@ void do_uninstall(const ctx *c, const tinkerglass_control_v1_Uninstall *q, respo
     if (installed_tgd(bin, sizeof bin) < 0) {
         bin[0] = 0;
         version_dirs(bin, sizeof bin);
+        if (!bin[0] && tgd_flat_install()) {
+            /* its tgd has no uninstall, and there is none of ours to run: a commit removes it */
+            set_msg(r, tinkerglass_control_v1_Code_CODE_FAILED,
+                    "an older tinkerglass install in another layout is on these goggles, nothing was removed: install this version over it, then uninstall");
+            return;
+        }
         if (!bin[0]) {
             remove_local_tmp();
             set_msg(r, tinkerglass_control_v1_Code_CODE_NOT_INSTALLED, "nothing installed");

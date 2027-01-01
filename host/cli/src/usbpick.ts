@@ -3,7 +3,7 @@ import { device } from "../../core/src/contract.ts";
 
 /** adb's name for a USB port, `usb:<bus>-<port>[.<port>…]`. The `usb` package's WebUSB device
  *  keeps the libusb device, which knows the port, in a field its types hide. */
-function portPath(d: USBDevice): string | null {
+export function portPath(d: USBDevice): string | null {
   const raw = (d as unknown as { device?: { busNumber?: number; portNumbers?: number[] } }).device;
   return raw?.busNumber !== undefined && raw.portNumbers?.length ? `usb:${raw.busNumber}-${raw.portNumbers.join(".")}` : null;
 }
@@ -25,4 +25,13 @@ export function pickGoggles(devs: USBDevice[], serial?: string): USBDevice | und
     throw new Error(`several DJI devices match (${names}); --serial must name exactly one (a usb:<bus>-<port> path does)`);
   }
   return pool[0];
+}
+
+/** The serial to pick a USB interface by: the one named, else the one of the goggles ADB reached, so a
+ *  write never goes to other goggles that are the only ones left on USB after those went away. */
+export async function usbSerialFor(named: string | undefined, adb: { usbSerial(): Promise<string | undefined> } | null, what: string): Promise<string | undefined> {
+  if (named || !adb) return named;
+  const s = await adb.usbSerial();
+  if (!s) throw new Error(`${what}: adb does not say which goggles it reached; name them with --serial`);
+  return s;
 }

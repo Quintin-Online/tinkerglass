@@ -102,6 +102,9 @@ describe("winusb-pipe", () => {
     assert.ok(openWinUsbInterface(backend(["link0"]), opts));
     assert.deepEqual(opened, ["link1"]);
     assert.equal(openWinUsbInterface(backend(["link0", "link1"]), opts), null);
+    // a mod's program leaves the first to the web app
+    assert.ok(openWinUsbInterface(backend([]), { ...opts, lastFirst: true }));
+    assert.deepEqual(opened, ["link1", "link1"]);
   });
 });
 
@@ -169,16 +172,30 @@ describe("CLI USB-first fallback", () => {
     assert.equal(usbCalls, 1);
   });
 
-  test("a reconnect that lands on other goggles is refused", async () => {
-    let calls = 0;
+  test("a reconnect looks for the same goggles: others on USB are passed over, on ADB refused", async () => {
+    let calls = 0, adb = "boot-a";
+    const asked: (string | null | undefined)[] = [];
     const { g, reconnect } = await openCliGoggles({
-      tryUsb: async () => fakeGoggles("usb", calls++ === 0 ? "boot-a" : "boot-b"),
-      connectAdb: async () => { throw new Error("not used"); },
+      tryUsb: async (boot) => { asked.push(boot); return fakeGoggles("usb", calls++ === 0 ? "boot-a" : "boot-b"); },
+      connectAdb: async (boot) => { asked.push(boot); return fakeGoggles("adb", adb); },
       usbRetries: 0,
       sleep: async () => {},
     });
     assert.equal(g.via, "usb");
+    assert.equal((await reconnect()).via, "adb");
+    assert.deepEqual(asked, [undefined, "boot-a", "boot-a"]);
+    adb = "boot-b";
     await assert.rejects(reconnect(), /not the ones connected at the start/);
+  });
+
+  test("a reconnect says so when the goggles of the start could not be told from others", async () => {
+    const asked: (string | null | undefined)[] = [];
+    const { reconnect } = await openCliGoggles({
+      tryUsb: async () => null, sleep: async () => {},
+      connectAdb: async (boot) => { asked.push(boot); return fakeGoggles("adb", ""); },
+    });
+    await reconnect();
+    assert.deepEqual(asked, [undefined, null]);
   });
 });
 

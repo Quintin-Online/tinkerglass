@@ -2,7 +2,7 @@
 // Run: pnpm test (or tsx --test device/runtime/tgd/test/tgd-tree.test.ts)
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { FAKE_HUB, FAKE_LINK } from "./hostbuild.ts";
 import { makeRoot, withEnv, type Root, stage, tgd, healthyNow, read, ctl, vendorRo, sleep, until, session, exited, remounts, describe, test } from "./tgd.fixture.ts";
 
@@ -30,6 +30,19 @@ describe("tree", () => {
     assert.equal(tgd(r, "status").tree, null);
   });
 
+  test("the folder where mods leave their mDNS services is made with core.network, and only with it", async () => {
+    const r = makeRoot(), dir = join(r.dir, "data/tinkerglass/run/network/mdns.d");
+    assert.equal(tgd(r, "commit", stage(r)).ok, true);
+    assert.ok(!existsSync(dirname(dir)));
+    assert.equal(tgd(r, "commit", stage(r, { version: "0.2.0", extra: ["mod core.network 1.0.0 core", "dir network"] })).ok, true);
+    assert.equal(mode(r, "data/tinkerglass/run/network/mdns.d"), "771");
+    rmSync(dir, { recursive: true });
+    assert.match(String(tgd(r, "status").tree), /mdns\.d missing/);
+    assert.equal(tgd(r, "start", "--detach").ok, true);
+    await until(() => existsSync(dir));
+    tgd(r, "stop");
+  });
+
   test("a session start repairs a deleted dir; status reports problems without fixing them", async () => {
     const r = makeRoot();
     tgd(r, "commit", stage(r));
@@ -54,6 +67,22 @@ describe("tree", () => {
     assert.equal(res.ok, false);
     assert.match(String(res.error), /not a directory \(symlink\)/);
     assert.equal(read(r, "ui.log"), "", "no session");
+  });
+
+  test("tmp dir is checked for mode 0755 and repaired without touching its contents", async () => {
+    const r = makeRoot();
+    assert.equal(tgd(r, "commit", stage(r)).ok, true);
+    assert.equal(mode(r, "data/tinkerglass/tmp"), "755");
+    writeFileSync(join(r.dir, "data/tinkerglass/tmp/keep"), "x");
+    chmodSync(join(r.dir, "data/tinkerglass/tmp/keep"), 0o600);
+    chmodSync(join(r.dir, "data/tinkerglass/tmp"), 0o777);
+    assert.match(String(tgd(r, "status").tree), /tmp has mode 777, not 755/);
+    const res = tgd(r, "start", "--detach");
+    assert.equal(res.ok, true, JSON.stringify(res));
+    await until(() => mode(r, "data/tinkerglass/tmp") === "755");
+    assert.equal(mode(r, "data/tinkerglass/tmp/keep"), "600");
+    assert.equal(tgd(r, "status").tree, null);
+    tgd(r, "stop");
   });
 
   test("boot does not touch the tree when not armed", async () => {

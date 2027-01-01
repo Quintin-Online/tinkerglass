@@ -23,6 +23,8 @@ export interface KnownMod {
   /** what the archive's attestations claim, not a verification result; unknown with an older proxy */
   attestations?: AttestationSummary[];
   yanked?: string;
+  /** of the archive, in bytes */
+  size?: number;
 }
 
 /** The manifest as this host reads it; null when this host's schema rejects it (another release format). */
@@ -111,13 +113,11 @@ async function request(url: string, method: "GET" | "POST" = "GET"): Promise<Res
     throw new Error(`cannot reach the mod proxy at ${url}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }
   if (!response.ok) {
-    const text = new TextDecoder().decode(await boundedBody(response, 4096));
     let message = `HTTP ${response.status}`;
     try {
-      const value: unknown = JSON.parse(text);
-      if (value && typeof value === "object" && "error" in value && typeof value.error === "string")
-        message = value.error;
-    } catch { message += `: ${text.slice(0, 200)}`; }
+      const value = await responseJson(response, 4096);
+      if (record(value) && typeof value.error === "string") message = value.error;
+    } catch { /* not the proxy's own answer, but the page of a server in front of it */ }
     throw new ModProxyHttpError(response.status, `mod proxy: ${message}`);
   }
   return response;
@@ -177,7 +177,7 @@ export async function listKnownMods(proxy: string, allReleases = false, only?: M
               (manifest.license !== undefined && typeof manifest.license !== "string"))
             throw new Error("invalid mod proxy release listing");
           return [{
-            id, source, tag, sha256: variant.sha256, manifest, version: manifest.version,
+            id, source, tag, sha256: variant.sha256, manifest, version: manifest.version, size: variant.size as number,
             name: manifest.name, summary: manifest.summary, stars,
             ...(variant.attestations !== undefined ? { attestations: variant.attestations as AttestationSummary[] } : {}),
             ...(variant.yanked !== undefined ? { yanked: variant.yanked } : {}),

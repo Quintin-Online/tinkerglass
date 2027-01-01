@@ -16,9 +16,8 @@
  *                             whether a changed one needs a UI reload
  *   tgd journal <text>        add a line to the log (host actions)
  *   tgd usb [on|off|switch]   the tinkerglass USB mode
- *
- * The flat layout's build (TG_FLAT, Goggles N3) has no commit, finalize, rollback, uninstall
- * and usb: the hosts install there.
+ *   tgd clock <utc_ms> <zone_min> <at_ms>  set the goggles' clock with core.hub's program (tg_clock.h);
+ *                             the time was right at at_ms (CLOCK_BOOTTIME)
  *
  * For people at a bare `adb shell` (recovery: `tgd stop`, `tgd disarm`, `tgd rollback`, `tgd
  * uninstall`) and for the control protocol's server, which runs the same commands: each prints one
@@ -45,6 +44,7 @@
 
 #include "tgd.h"
 #include "boot.h"
+#include "tg_clock.h"
 #include "tinkerglass-control.pb.h"
 
 /* `tgd status` for people: one "name: value" line per field of TgdStatus (yes/no, "-" for none). */
@@ -204,6 +204,10 @@ int tgd_arm(int on, char *err, size_t n) {
     char rc[TGC_PATH_MAX];
     P(rc, TG_PATH_BOOT_RC);
     if (!tgc_exists(rc)) { snprintf(err, n, "boot start is not installed (%s is missing): reinstall", TG_PATH_BOOT_RC); return -1; }
+#ifdef TG_POLICY_FILE
+    PJ(rc, TG_PATH_CURRENT, TG_POLICY_FILE);
+    if (!tgc_exists(rc)) { snprintf(err, n, "this version has no SELinux policy to start with at power-on: reinstall"); return -1; }
+#endif
     if (tgc_never_to_off() < 0) { snprintf(err, n, "cannot remove the old kill switch: %s", strerror(errno)); return -1; }
     char a[TGC_PATH_MAX];
     PJ(a, TG_PATH_STATE, TG_FILE_ATTEMPTS);
@@ -313,16 +317,28 @@ static int cmd_power(const char *what) {
     return tgd_fail("cannot ask the session: %s", strerror(errno));
 }
 
+/* tgd clock: what a host asks for (core.link stamps when the request came; the N3's hosts read the
+ * uptime before they send it through dji_services) */
+static int cmd_clock(char **argv) {
+    char *end[3];
+    long long v[3];
+    errno = 0;
+    for (int i = 0; i < 3; i++) v[i] = strtoll(argv[i], &end[i], 10);
+    if (errno || *end[0] || *end[1] || *end[2] || !*argv[0] || !*argv[1] || !*argv[2] || v[1] < -TG_CLOCK_ZONE_MAX_MIN || v[1] > TG_CLOCK_ZONE_MAX_MIN) {
+        tgd_fail("usage: tgd clock <utc_ms> <zone_min> <at_ms>");
+        return 2;
+    }
+    const int rc = tg_clock_set_at(v[0], (int)v[1], v[2]);
+    return rc == TG_CLOCK_OK ? ok("clock set") : tgd_fail("clock not set: %s", tg_clock_strerror(rc));
+}
+
 static void usage(void) {
-    fputs("usage: tgd boot|start [--detach]|stop|status|log [-n N]|arm|disarm|\n"
-#ifndef TG_FLAT
+    fputs("usage: tgd boot|start [--detach]|stop|check|status|log [-n N]|arm|disarm|\n"
           "           commit <stage> [--id <install-id>]|finalize|settle <dir> <install-id> arm|disarm|rollback|revert <from> <install-id> <to>|uninstall [--purge]|usb [on|off]|\n"
-#endif
-          "           power reboot|off|config get|set <mod> [key=value ...]|journal <text>|version\n",
+          "           power reboot|off|config get|set <mod> [key=value ...]|journal <text>|clock <utc_ms> <zone_min> <at_ms>|version\n",
           stderr);
 }
 
-#ifndef TG_FLAT
 /* Rollback and uninstall may need to remove the very binary running the command.
  * Leave it before changing the install, not by exempting our own PID from pruning. The copy goes to
  * the temp folder. */
@@ -350,7 +366,6 @@ static int leave_vendor_image(char **argv) {
     unlink(copy);
     return -1;
 }
-#endif
 
 int main(int argc, char **argv) {
     /* Same modes whoever starts us: the ADB shell has umask 000, init 077. */
@@ -363,13 +378,13 @@ int main(int argc, char **argv) {
     if (!strcmp(c, "boot")) return cmd_session(1, 0, 0);
     if (!strcmp(c, "start")) return cmd_session(0, has & 1, (has & 16) != 0);
     if (!strcmp(c, "stop")) return cmd_stop();
+    if (!strcmp(c, "check") && argc == 2) return cmd_check();
     if (!strcmp(c, "status")) return cmd_status();
     if (!strcmp(c, "log")) {
         int n = 200;
         if (argc >= 4 && !strcmp(argv[2], "-n")) n = atoi(argv[3]);
         return cmd_log(n > 0 ? n : 200);
     }
-#ifndef TG_FLAT
     /* the long ones say what they do while they do it (the server forwards it as progress) */
     static const char *const talk[] = { "commit", "settle", "finalize", "rollback", "revert", "uninstall" };
     for (size_t i = 0; i < sizeof talk / sizeof talk[0]; i++) if (!strcmp(c, talk[i])) tgc_log_echo(1);
@@ -393,11 +408,11 @@ int main(int argc, char **argv) {
         return !strcmp(c, "revert") ? cmd_rollback(argv[2], argv[3], argv[4]) : cmd_rollback(NULL, NULL, NULL);
     }
     if (!strcmp(c, "usb")) return cmd_usb(argc >= 3 ? argv[2] : NULL);
-#endif
     if (!strcmp(c, "arm")) return cmd_arm(1);
     if (!strcmp(c, "disarm")) return cmd_arm(0);
     if (!strcmp(c, "power")) return cmd_power(argc >= 3 ? argv[2] : NULL);
     if (!strcmp(c, "config")) return cmd_config(argc, argv);
+    if (!strcmp(c, "clock") && argc == 5) return cmd_clock(argv + 2);
     if (!strcmp(c, "journal") && argc >= 3) {
         char msg[400] = "";
         for (int i = 2; i < argc; i++) {

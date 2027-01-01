@@ -17,7 +17,7 @@ import { platformName, detectPlatform, device, firmwareFromBuild, firmwareInfo, 
 import { sleep } from "#core/device.ts";
 import type { GitHubRelease } from "#core/github-mod.ts";
 import { isHealthy, suspect, type TgdStatus } from "#core/tgd.ts";
-import { backendOf, type HostOpts, type ServiceChannel } from "#core/backend.ts";
+import { backendOf } from "#core/backend.ts";
 import { canSwitch, enterUsbMode, maybeEnterUsbMode, type SessionOpts, type SessionResult } from "#core/install.ts";
 import { StaysEnforcing } from "#core/selinux.ts";
 import { connectAdb, serverOf } from "#core/adblink.ts";
@@ -25,7 +25,8 @@ import { LinkGoggles, dataPath } from "#core/goggles.ts";
 import type { UsbHolders } from "#core/desktop.ts";
 import { CommitUnconfirmed, InterfaceBusy, OutdatedGoggles, Role, Topic, connectLink, hasLink, type ControlLink, type LinkEvent } from "#core/link.ts";
 import { isCore } from "#core/mod/manifest.ts";
-import { installedFrom, readInstalledLocalMod, readInstalledMods, readInstalledPanel, type InstalledMod, type InstalledMods } from "#core/mod/installed.ts";
+import { setSwitch } from "#core/network-state.ts";
+import { flatInstallWarning, installedFrom, readInstalledLocalMod, readInstalledMods, readInstalledPanel, type InstalledMod, type InstalledMods } from "#core/mod/installed.ts";
 import {
   localBuildReleases, localPlatformBundle, planMarketplace,
   type MarketplaceModSelection, type MarketplacePlan,
@@ -35,13 +36,17 @@ import { defaultSelection, downgradeFor, platformDowngradeFor, platformUpdateFor
 import { isRunning, sessionView, waitHealthy } from "#core/session.ts";
 import { collectReport } from "#core/report.ts";
 import { reportEnvironment } from "#core/report-environment.ts";
-import { blackboxLinkOn, enableAdb, openBlackboxLink, NoDeviceChosenError, UnknownDeviceError, UsbClaimError, UsbHeld, type UnknownDevice } from "#core/usb.ts";
-import { makeBlackboxServiceRunner } from "#core/blackbox.ts";
+import { enableAdb, NoDeviceChosenError, UnknownDeviceError, UsbClaimError, UsbHeld, type UnknownDevice } from "#core/usb.ts";
+import { setClock, type ClockReading } from "#core/clock.ts";
+import { readUnitPolicy } from "#core/permissive.ts";
 import { connection } from "./connection.svelte.ts";
+import { draft } from "./mod-draft.svelte.ts";
+import type { NamedMod } from "./mod-review.ts";
+import { canLeaveOut } from "./without.ts";
 import { keptLog, keepLog, LINES, maskDeviceLabel, stamped } from "./keptlog.ts";
 import { LiveBundleLoader, type LiveBundleState } from "./live-bundle.ts";
 import { linkCanTakeOver } from "./transport.ts";
-import { timeline, type Timeline } from "./progress.ts";
+import { installFailure, timeline, updateConnectWait, type ConnectWait, type Timeline } from "./progress.ts";
 import { desktopBridge, dumlUsb } from "./desktop.ts";
 import { BUNDLES, PREVIEW_PR, SOURCE } from "./site.ts";
 import { BUSY_LOCK } from "./update.svelte.ts";
@@ -64,7 +69,7 @@ export const WRITE_UNKNOWN = "The install's write to /vendor was not confirmed, 
 /** set once the user accepted the risk dialog in this browser; a new key asks everyone again */
 const RISKS_KEY = "tg.risks.v1";
 
-export type OpKind = "install" | "update" | "downgrade" | "restart" | "save";
+export type OpKind = "install" | "update" | "downgrade" | "start" | "restart" | "save";
 
 function stored(key: string, dflt: boolean): boolean {
   try { return localStorage.getItem(key) === null ? dflt : localStorage.getItem(key) === "1"; } catch { return dflt; }
@@ -87,6 +92,8 @@ class App {
   /** the user disconnected this page (the start screen says what that did and didn't do) */
   disconnected = $state(false);
   stage = $state<ConnectStage>("usb");
+  /** live progress while a slow ADB-enable path runs (e.g. N3 DCS/sys_perf wait) */
+  connectWait = $state<ConnectWait | null>(null);
   /** ADB, while connected without the control link (never with it) */
   dev = $state<WebAdbDevice | null>(null);
   /** the control link on a link interface, while the mods run in the tinkerglass USB mode */
@@ -110,6 +117,8 @@ class App {
   get localBundle(): Bundle | null { return this.live.bundle; }
   lines = $state<string[]>(keptLog());
   error = $state<string | null>(null);
+  /** the install that `error` is about: the mods it was to bring, and the one that most likely crashed it */
+  failed = $state.raw<{ mods: NamedMod[]; suspect: NamedMod | null } | null>(null);
   /** set when WebUSB cannot claim the DUML interface (Connect shows the combined driver/udev help box) */
   claimError = $state<string | null>(null);
   /** who has the goggles instead, when that is why the last operation failed (only the desktop app knows) */
@@ -127,6 +136,8 @@ class App {
    *  (the pill keeps its width, so nothing moves) */
   savedFor = $state<string | null>(null);
   private savedTimer: ReturnType<typeof setTimeout> | undefined;
+  /** An operation runs that the Mods page would get in the way of; a short save of a setting does not count. */
+  get occupied() { return !!this.op || (!!this.busy && this.busy !== "Saving"); }
   /** progress of the operation that is running (install, update, restart, save) */
   progress = $state<Timeline | null>(null);
   /** what that operation is, for the progress view */
@@ -196,6 +207,11 @@ class App {
   /** running for display: healthy, or the early report says so */
   get running() { return isRunning(this.status); }
   get suspect() { return suspect(this.status); }
+  /** Whether going on without this mod can be offered; not while it is unknown what is on the goggles. */
+  canLeaveOut(id: string | null | undefined): boolean {
+    const pending = draft.fits(this.status) ? [...draft.selectedMods.map((mod) => mod.id), ...draft.selectedLocal, ...this.failed?.mods.map((mod) => mod.id) ?? []] : [];
+    return !this.writeUnknown && !this.outdated && canLeaveOut(id, this.status?.mods?.map((mod) => mod.id) ?? [], pending);
+  }
   /** what this site's bundle would change on the goggles (a new version, a changed mod), or null */
   get update(): Update | null {
     if (!this.status?.installed || !this.bundle) return null;
@@ -240,21 +256,10 @@ class App {
   /** How these goggles are installed and started. */
   get backend() { return backendOf(this.fw); }
 
-  /** Opens the goggles' dji_services channel, for the backend that works through it. */
-  private serviceChannel = async (): Promise<ServiceChannel> => {
-    if (!this.fw?.blackbox) throw new Error(`${this.fw?.platform ?? "this platform"} has no dji_services channel`);
-    const usb = this.dev?.usb ?? this.usb;
-    if (!usb) throw new Error("the dji_services channel needs the goggles on USB");
-    const duml = await dumlUsb();
-    const h = duml === navigator.usb ? await blackboxLinkOn(usb, this.log) : await openBlackboxLink(duml, { log: this.log, pick: async () => sameGoggles(await duml.getDevices(), usb) });
-    return { run: makeBlackboxServiceRunner(this.fw.blackbox, h.link), close: h.close };
-  };
-
   /** Sessions run as at boot, exactly as from tg (same core code). */
-  private session(): SessionOpts & HostOpts {
+  private session(): SessionOpts {
     return {
       log: this.log,
-      service: this.serviceChannel,
       session: (p) => { if (this.progress) { this.progress.session = p; this.progress.sessionAt = Date.now(); } },
       running: (s) => { this.status = s; },
       // tgd's lines while it works; `writing`: the dangerous write (no power-off now)
@@ -305,11 +310,11 @@ class App {
   private sessionFailed(r: SessionResult): never {
     throw new Error(r.status?.session.running
       ? "The mods did not pass their health check (see Logs)."
-      : `The mods stopped${r.status?.last_crash ? `: ${r.status.last_crash}` : " (see Logs)."}`);
+      : `tinkerglass stopped${r.status?.last_crash ? `: ${r.status.last_crash}` : " (see Logs)."}`);
   }
 
-  /** A session operation (restart, applying settings) with the progress view's timeline. */
-  private async watched(kind: "restart" | "save", title: string, fn: () => Promise<SessionResult>) {
+  /** A session operation (start, restart, applying settings) with the progress view's timeline. */
+  private async watched(kind: "start" | "restart" | "save", title: string, fn: () => Promise<SessionResult>) {
     this.op = { kind, title };
     // a restart of a running session reloads its UI (no stock UI, nothing to settle); a stopped
     // one starts, and tgd logs a settle wait if the stock UI is young (the view picks it up)
@@ -362,7 +367,7 @@ class App {
    *  end up in `error`. Of several nested or overlapping ones, `busy` names the newest that
    *  still runs. */
   private async guard(label: string, fn: () => Promise<void>): Promise<boolean> {
-    if (!this.busy) { this.error = null; this.claimError = null; this.noneChosen = false; this.held = null; }
+    if (!this.busy) { this.error = null; this.failed = null; this.claimError = null; this.noneChosen = false; this.held = null; }
     this.labels.push(label);
     this.busy = label;
     // shared locks coexist: overlapping and nested calls each hold their own
@@ -533,7 +538,7 @@ class App {
     mine.p = (async () => {
       let link: ControlLink;
       try {
-        link = await connectAdb(dev, serverOf(await this.loadBundle()), Role.WEB_APP, CLIENT);
+        link = await connectAdb(dev, serverOf(await this.loadBundle()), Role.WEB_APP, CLIENT, this.log);
       } catch (e) {
         // goggles that stay enforcing: refused once, with why; nothing retries it (a retry
         // cannot change it), the page lets go of the goggles
@@ -674,6 +679,7 @@ class App {
   private connecting = (ask: boolean) => this.guard("Connecting", async () => {
     this.screen = "connecting";
     this.stage = "usb";
+    this.connectWait = null;
     // a restore that a disconnect overtook gives up only while `disconnected` is still set
     while (this.restoring) await sleep(100);
     this.linkBusy = null;
@@ -690,6 +696,7 @@ class App {
         const usb = await dumlUsb();
         const r = await enableAdb(usb, {
           log: this.log,
+          onProgress: (p) => { this.connectWait = updateConnectWait(this.connectWait, p, Date.now()); },
           // the desktop app grants DJI's devices, and its own connecting has no click, which requestDevice needs
           ...(desktopBridge() ? { pick: async () => (await usb.getDevices())[0] ?? usb.requestDevice({ filters: [{ vendorId: device.usb.vid }] }) } : {}),
           allowScan: this.devMode && stored("tg.scan", false),
@@ -697,6 +704,7 @@ class App {
           confirmFirmware: async (fw) => fw.status === "supported" || await this.askFirmware(fw, "connect"),
           confirmUnknownDevice: (id, d) => this.askUnknownDevice(id, d),
         });
+        this.connectWait = null;
         this.setFw(r.alreadyEnabled ? null : r.firmware);
         // the goggles picked just now may be in the tinkerglass mode
         if (r.alreadyEnabled && await this.tryLink()) return;
@@ -730,6 +738,8 @@ class App {
       if (this.linkBusy && !(e instanceof UsbClaimError || e instanceof UsbHeld))
         throw new Error(`${this.linkBusy} ADB did not answer either: ${e instanceof Error ? e.message : String(e)}`);
       throw e;
+    } finally {
+      this.connectWait = null;
     }
   });
 
@@ -765,6 +775,7 @@ class App {
       return false;
     }
     connection.connected = true;
+    this.clock = null;   // maybe other goggles
     this.startHealth();
     if (!this.fw?.version && this.status?.build.current) {
       const platform = this.fw?.platform ?? detectPlatform(this.status.build.current) ?? targetPlatform();
@@ -820,6 +831,7 @@ class App {
     this.stage = "reading";
     this.log(`connected (${dev.label})`);
     connection.connected = true;
+    this.clock = null;   // maybe other goggles
     this.startHealth();
     this.noteFw(dev);
     const g = await this.overAdb(dev);
@@ -953,6 +965,7 @@ class App {
   private async restore(skipLink = false): Promise<boolean> {
     if (this.disconnected || this.restoring) return false;
     this.restoring = true;
+    this.clock = null;   // the goggles may have restarted since it was read
     const same = this.usb ?? undefined;
     try {
       const d = skipLink ? undefined : await this.tinkerglassDevice(same);
@@ -1019,10 +1032,13 @@ class App {
 
   /** ADB that ensureGoggles took for the marketplace page because no way to the goggles was up. */
   private marketplaceAdb = false;
+  /** the way back to the link after the page was left: who comes back meanwhile waits for it */
+  private releasing: Promise<void> | undefined;
 
   /** The marketplace reads the installed set and prepares plans through `g`. Right after an install
    *  the control link is still being re-opened and there is none; use ADB until it is back. */
   async ensureGoggles(): Promise<void> {
+    await this.releasing?.catch(() => {});
     if (this.g || this.link || this.busy || !this.usb || this.disconnected || this.lost) return;
     if (this.dev) { await this.overAdb(this.dev); return; }
     const d = await this.connectAdb();
@@ -1038,7 +1054,7 @@ class App {
     if (!this.marketplaceAdb) return;
     this.marketplaceAdb = false;
     if (this.busy || !this.usb || !this.dev || this.link) return;
-    await this.backToLink(false);
+    await (this.releasing = this.backToLink(false));
   }
 
   async installedSnapshot(): Promise<InstalledMods | null> {
@@ -1126,8 +1142,11 @@ class App {
       if (!snapshot) throw new Error("installed snapshot unavailable");
       return this.localRelease(snapshot, mod);
     };
-    const prepared = await planMarketplace(platform, snapshot, selections, remove, this.fw?.version ?? null, exact, latest, local, readLocal, this.fw?.platform);
+    const policy = this.fw?.policy ? (await readUnitPolicy(goggles.device())).patched : undefined;
+    const prepared = await planMarketplace(platform, snapshot, selections, remove, this.fw?.version ?? null, exact, latest, local, readLocal, this.fw?.platform, policy);
     if (this.g !== goggles) throw new Error("goggles disconnected while preparing the review");
+    const flat = snapshot ? null : await flatInstallWarning(goggles, this.fw?.platform, prepared.plan.mods.map((m) => m.manifest.id));
+    if (flat) prepared.plan.warnings.push(flat);
     const bootStart = !!(await goggles.status())?.armed;
     if (this.g !== goggles) throw new Error("goggles disconnected while preparing the review");
     return { snapshot, prepared, bootStart, downgrade, localBuild: localIds.length > 0,
@@ -1170,7 +1189,7 @@ class App {
         const selected = confirmed.prepared.plan.mods.filter((mod) => !isCore(mod.manifest.id)).map((mod) => mod.manifest.id);
         if (JSON.stringify(mods) !== JSON.stringify(selected)) throw new Error("selection changed; review the changes again");
       } else if (snapshot?.mods.length) {
-        throw new Error("installed mods require a review of the changes; open Add or remove mods");
+        throw new Error("installed mods require a review of the changes; open Mods");
       }
       const bundle = confirmed?.prepared.bundle ?? await this.loadBundle();
       this.op = {
@@ -1184,6 +1203,7 @@ class App {
       this.bootOffRequested = false;
       this.screen = "working";
       const s = this.session();
+      const named = mods.map((id) => ({ id, name: bundle.meta.mods.find((mod) => mod.manifest.id === id)?.manifest.name ?? id }));
       let g = g0;
       try {
         this.log(`installing over ${g.via === "usb" ? "the USB link" : "ADB"}`);
@@ -1225,12 +1245,16 @@ class App {
           const rate = (u.done - u.firstDone) / Math.max(0.001, (Date.now() - u.firstAt) / 1000);
           if (rate > 0) store("tg.rate", String(Math.round(rate)));
         }
-        if (!res.ok)
-          this.error = this.finalCheck && res.suspect !== undefined
-            ? `The mods started, but stopped before their final check${res.suspect ? ` (most likely ${res.suspect})` : ""}.${res.rolledBack ? " The previous version is back." : ""}${res.rollbackError ? ` ${res.rollbackError}.` : ""}`
-            : `${res.error}${res.rolledBack ? ". The previous version is back." : ""}`;
+        // until then the changes stay, to be applied again
+        if (res.ok) draft.drop();
+        else {
+          this.failed = { mods: named, suspect: named.find(({ id }) => id === res.suspect) ?? null };
+          this.error = installFailure(res, this.finalCheck);
+        }
       } catch (e) {
-        if (e instanceof CommitUnconfirmed) { this.writeUnknown = true; this.writeCheckError = null; }
+        // unconfirmed, the changes may be on the goggles already
+        if (e instanceof CommitUnconfirmed) { this.writeUnknown = true; this.writeCheckError = null; draft.drop(); }
+        else this.failed = { mods: named, suspect: null };
         throw e;
       } finally {
         this.progress = null;
@@ -1255,7 +1279,7 @@ class App {
     return { ok: !!s && isHealthy(s) && sessionView(s).ui !== before, status: s };
   }
 
-  restart = () => this.guard("Restarting", () => this.watched("restart", "Restarting the mods",
+  restart = () => this.guard("Restarting", () => this.watched("restart", "Restarting tinkerglass",
     () => this.changing(true, (g) => this.backend.reload(g, this.session()))));
 
   /** Over the USB link the link ends with the mods: the answer comes first, then the page
@@ -1273,9 +1297,14 @@ class App {
     const before = this.status?.session.info?.uiPid ?? 0;
     const r = await this.g!.setConfig(mod, values);
     if (!r.reload || !this.status?.session.running) return;
-    if (!r.reloading) throw new Error("the settings are saved, but the goggles could not start the UI reload: restart the mods");
+    if (!r.reloading) throw new Error("the settings are saved, but the goggles could not start the UI reload: restart tinkerglass (under More)");
     await this.watched("save", "Applying the settings", () => this.reloaded(before));
   }).then((ok) => { if (ok) this.flashSaved(mod); });
+
+  /** Turn one of core.network's switches (the link, mDNS) on or off, as a tap on its entry in the goggles' menu does. */
+  setNetworkSwitch = (entry: string, on: boolean) => this.guard(on ? "Switching on" : "Switching off", async () => {
+    await setSwitch(this.g!, entry, on);
+  });
 
   /** A mod's data file (the background picture): the mod sees it at once, no restart. */
   setData = (mod: string, file: string, data: Uint8Array) => this.guard("Uploading", async () => {
@@ -1307,6 +1336,15 @@ class App {
   private noteFw(d: WebAdbDevice) {
     if (!this.fw?.version || (d.firmware && d.firmware.platform !== this.fw.platform)) this.setFw(d.firmware ?? this.fw);
   }
+
+  /** the goggles' clock when it was last read or set; null: not known */
+  clock = $state<ClockReading | null>(null);
+
+  /** Set the goggles' clock to this device's time and time zone. */
+  syncClock = () => this.guard("Setting the clock", async () => {
+    this.clock = null;
+    this.clock = await setClock(this.g!, this.fw, this.session());
+  });
 
   /** Enter the tinkerglass USB mode now (no power-on start needed; it lasts until the goggles
    *  restart). ADB ends with the switch; the goggles come back as the same USB device, which the
@@ -1360,7 +1398,7 @@ class App {
   });
 
   /** Start the mods (they are stopped: no link). */
-  start = () => this.guard("Starting", () => this.watched("restart", "Starting the mods",
+  start = () => this.guard("Starting", () => this.watched("start", "Starting tinkerglass",
     () => this.changing(false, async (g0) => {
       let g = g0;
       const o = { ...this.session(), reconnected: (n: LinkGoggles) => { g = n; } };
@@ -1400,10 +1438,11 @@ class App {
   }
 
   /** Let go of the USB connection, nothing else: no command goes to the goggles, the mods and
-   *  every setting stay as they are. Other programs (adb, tg, eyepiece-pc) can use the goggles
+   *  every setting stay as they are. Other programs (adb, tg, PC Display) can use the goggles
    *  afterwards. A PC Display stream from this page ends with the connection. */
   disconnect = async () => {
     this.disconnected = true;
+    draft.drop();
     this.deviceQuestion?.answer(false);   // as "Stop here": the connect waiting on it ends
     this.linkBusy = null;
     clearInterval(this.healthTimer);
@@ -1417,6 +1456,7 @@ class App {
     this.disconnected = true;
     this.error = null;
     this.status = null;
+    this.clock = null;
     this.fwAccepted = false;
     connection.connected = false;
     this.setFw(null);
