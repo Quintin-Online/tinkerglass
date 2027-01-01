@@ -138,6 +138,8 @@ esac
 case "$3 $4" in
 "get-state ") echo device; exit 0 ;;
 *boot_id*) echo "boot-$2" ;;
+*ro.product.device*) case "$2" in
+  *:3-1|G2) echo e3t_zv900 ;; mute) exec sleep 30 ;; phone) echo raven ;; *) echo e3t_zv902 ;; esac ;;
 *ro.dji*) [ "$2" = phone ] || echo 10.00.67.17 ;;
 *getprop*) [ "$2" = phone ] && echo raven || echo e3t_zv902 ;;
 esac
@@ -186,4 +188,23 @@ test("the goggles are picked among ADB devices, never a phone; two pairs need a 
   assert.equal(among([same("5-1.1"), same("5-1.3")], undefined, undefined, "boot-usb:5-1.3"), "connected usb:5-1.3", "two pairs with one serial");
   assert.equal(among([same("5-1.1"), same("5-1.3")], "usb:5-1.3"), "connected usb:5-1.3");
   assert.equal(connectAmong([one, n3], [], { ANDROID_SERIAL: "N3" }), "connected N3");
+});
+
+test("a device that adb says nothing about is asked what it is, and listed", { skip: process.platform === "win32" }, () => {
+  // as seen with a Goggles 3, N3 and 2 on one PC: one placeholder serial, and no fields for the Goggles 2
+  const g3 = "987654321ABCDEF device usb:3-2 product:e3t_zv902 model:E3T device:e3t_zv902 transport_id:3";
+  const n3 = "987654321ABCDEF device usb:3-3.1 product:e3t_zv300 model:E3T device:e3t_zv300 transport_id:2";
+  const g2 = "987654321ABCDEF device usb:3-1 transport_id:1";
+  const among = (lines: string[], ...args: (string | null | undefined)[]) => connectAmong(lines, args);
+  const all = [g2, n3, g3], serial = "987654321ABCDEF";
+  assert.equal(among(all), `several goggles on ADB (E3T ${serial} at usb:3-3.1; E3T ${serial} at usb:3-2): --serial must name one (a usb:<bus>-<port> path does); adb also has e3t_zv900 ${serial} at usb:3-1`);
+  assert.equal(among(all, serial), `several goggles on ADB (e3t_zv900 ${serial} at usb:3-1; E3T ${serial} at usb:3-3.1; E3T ${serial} at usb:3-2): --serial must name one (a usb:<bus>-<port> path does)`);
+  assert.equal(among(all, "usb:3-3.1"), "connected usb:3-3.1");
+  assert.equal(among(all, undefined, undefined, "boot-usb:3-2"), "connected usb:3-2", "a reconnect finds its pair");
+  assert.equal(among([g2, g3]), "connected usb:3-2", "an unsupported product is not in the way");
+  assert.match(among(["G2 device usb:3-1 transport_id:1"]), /^no goggles among the ADB devices: .* \(adb has e3t_zv900 G2 at usb:3-1\)$/);
+  assert.match(among(["X2 device usb:3-4 transport_id:4", g3]), /^several goggles on ADB \(e3t_zv902 X2 at usb:3-4; E3T 987654321ABCDEF at usb:3-2\)/, "supported goggles count by what they say");
+  const t0 = Date.now();
+  assert.match(among(["mute device usb:3-5 transport_id:5", g3]), /^connected 987654321ABCDEF$/, "one that does not answer is passed over as before");
+  assert.ok(Date.now() - t0 < 12_000, "and not waited for long");
 });
