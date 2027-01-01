@@ -293,7 +293,8 @@ one click anyway.
 
 A start counts as healthy when, 35 s after `dji_glasses` started, the process is still the one
 `tgd` started and the loader reports that every expected module initialised (`run/health`,
-written at 10, 20 and 30 s). The number of frames the UI pushed is logged but not required: with
+written at 10, 20 and 30 s). A UI that crashed is still there while the system writes the crash
+down: then `tgd` waits for its end, which counts as a crash (`ui_dying` in `session.c`). The number of frames the UI pushed is logged but not required: with
 the screens off (presence sensor) the UI may not render. A boot that never reaches healthy
 (crash, hang, or the user power-cycling within 35 s) leaves the boot attempt counter raised; two
 such boots remove the trigger and pause boot start until it is re-armed.

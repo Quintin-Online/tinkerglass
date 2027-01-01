@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fakeMem, MEM_A, MEM_B } from "./hostbuild.ts";
+import { buildDying, dying, fakeMem, MEM_A, MEM_B } from "./hostbuild.ts";
 import { leftovers } from "../../../../host/leftovers.ts";
-import { TGD, makeRoot, type Root, type StageFile, stage, tgd, read, ctl, until, session, killUi, exited, installArmed, CACHE, triggerFiles, triggerPresent, memWord, describe, test } from "./tgd.fixture.ts";
+import { REPO, TGD, makeRoot, type Root, type StageFile, stage, tgd, read, ctl, until, session, killUi, exited, installArmed, CACHE, triggerFiles, triggerPresent, memWord, describe, test } from "./tgd.fixture.ts";
 
 // ---- boot and sessions ---------------------------------------------------------
 
@@ -399,6 +399,17 @@ describe("boot", () => {
     assert.match(ctl(r), /ctl\.start dji_glasses\n$/);
     const crash = read(r, "data/tinkerglass/state/last_crash");
     assert.match(crash, /signal 11; suspect=bad; died during init/);
+    assert.match(read(r, "data/tinkerglass/state/last_boot"), /crash loop/);
+    assert.equal(read(r, "data/tinkerglass/state/attempts").trim(), "1");
+  });
+
+  test("a boot whose UI is crashing at the health check is not a good one", async () => {
+    const r = makeRoot();
+    installArmed(r);
+    buildDying(REPO, r.dir);
+    writeFileSync(join(r.dir, "ui.mode"), "report-then-crash");
+    writeFileSync(join(r.dir, "ui.crash"), dying(r.dir, "handler"));
+    assert.equal(await exited(session(r, "boot")), 1);
     assert.match(read(r, "data/tinkerglass/state/last_boot"), /crash loop/);
     assert.equal(read(r, "data/tinkerglass/state/attempts").trim(), "1");
   });

@@ -68,6 +68,8 @@ Newest first.
 
 ### Web app and CLI
 
+- An update whose UI crashes in the last seconds before the health check is rolled back. The crashed process stays for about 5 s on
+  the goggles and passed the check; the previous version was then removed and start at power-on armed.
 - The banners at the top of the page can be closed; the browser remembers which ones.
 - The mods page without goggles chooses platform and version apart, filters by platform, shows
   G3/N3 badges and screenshots, and sorts by stars by default.

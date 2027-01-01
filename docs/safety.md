@@ -42,8 +42,8 @@ grants. `Hello.role` is informational only (the log); nothing depends on it.
 | 4 | tap BACK repeatedly from power-on until about 25 s in (the stock menu shows from ~10 s, `tgd boot` looks for BACK at ~17–20 s, on the N3 at ~10–17 s; under enforcing it sees key events, not a held key, since the policy blocks `EVIOCGKEY` and the keys have no autorepeat) | the goggles | stock menu for this boot |
 | 5 | the app: Stop tinkerglass, start at power-on off, Uninstall; `tg stop` and `tg boot off` (without a PC: the goggles' menu, System, "Turn off permanently", does both) | PC/phone + USB | stock menu |
 
-**Health** = 35 s after start, the `dji_glasses` that `tgd` started is still running and the loader
-reports that every expected module initialised. Frames pushed by the UI are logged but not
+**Health** = 35 s after start, the `dji_glasses` that `tgd` started is still running, is not about to
+end after a crash, and the loader reports that every expected module initialised. Frames pushed by the UI are logged but not
 required: with the screens off (presence sensor) the UI may not render. A boot session counts
 as a boot attempt until it is healthy or a host stops, reboots, switches off or updates it. After
 the health check, everything `tgd` sees falls back by itself; what ends a boot with none of our
@@ -162,6 +162,7 @@ Paths starting with `tinkerglass-mod-<id>` are in that mod's own repository
 | Sessions: health, stop, restart, crash fallback | **validated on hardware** |
 | Real install on `/vendor`: atomic swap, labels, `/vendor` read-only afterwards, `/vendor` otherwise byte-identical to stock | **validated on hardware** |
 | In-place switch with a running executable on `/vendor` | **Validated on hardware for the earlier lease-probe build**: the old executable stayed linked at its published path and `/vendor` remounted read-only. |
+| A UI that is crashing at the health check (the process stays while the system writes the crash down) is not healthy: `tgd` waits for its end, which counts as a crash, so the host rolls back and a boot attempt is not booked as good | host-tested (`host/core/test/install.test.ts`, `device/runtime/tgd/test/tgd-boot.test.ts`); **not yet validated** on hardware. Measured there (2026-12-31, one Goggles 3, fw 01.00.1600): 4.8 s from a stack overflow in a mod to the end of the process, and until this change a UI that crashed in the last seconds before the check passed it |
 | In-place switch to a version of another SDK (handed to its `tgd` without reading its index), and the host's restart, in an install and in a reload after a rollback, when the running `tgd` takes a switch and keeps its version | host-tested (`device/runtime/tgd/test`, `host/core/test/install.test.ts`); **not yet validated** on hardware |
 | A new version that its own `tgd` refuses (`tgd check`: index, SDK, preload files), or whose `tgd` does not run or does not answer within the stop timeout: the old session keeps its UI | host-tested (`device/runtime/tgd/test/tgd-start.test.ts`); **not yet validated** on hardware |
 | Same-content reinstall of the running version | **validated on hardware** (2026-12-07, stack build v0.3.0-c02ab090): healthy at 40 s, `/vendor` read-only, boot start armed. That build withdrew old versions to `.retired-*` instead of deleting them; immediate deletion of idle versions and of such leftovers is **not yet validated** on hardware |

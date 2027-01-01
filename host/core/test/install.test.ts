@@ -2,11 +2,11 @@
 // over a fake ADB, running the host tgd for every change, and a fake dji_glasses.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../testing.ts";
 import { fileURLToPath } from "node:url";
-import { MEM_B, buildHostLink, buildHostTgd, fakeEnv, makeFakeRoot } from "../../../device/runtime/tgd/test/hostbuild.ts";
+import { MEM_B, buildDying, buildHostLink, buildHostTgd, dying, fakeEnv, makeFakeRoot } from "../../../device/runtime/tgd/test/hostbuild.ts";
 import { readBundle, sha256Hex, writeBundle, type BundleMeta, type FileEntry } from "../src/bundle.ts";
 import { device, firmwareInfo } from "../src/contract.ts";
 import { connectAdb } from "../src/adblink.ts";
@@ -721,19 +721,35 @@ test("the mods count as running at the loader's early report; settle still waits
   assert.equal(phases.at(-1), "healthy");
 });
 
-test("a start that looks fine early but never gets healthy is still rolled back", async () => {
+// the crash comes before the health check and the process is still there at it: 4.8 s on the goggles, a second with Ubuntu's apport
+for (const how of ["handler", "kernel"] as const) test(`a start that looks fine early but never gets healthy is still rolled back (held by the ${how})`, async () => {
   const f = await goggles();
-  const first = await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: false }, f.opts());
+  buildDying(REPO, f.root);
+  const first = await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: true }, f.opts());
   writeFileSync(join(f.root, "ui.mode"), "report-then-crash");
   let early = false;
-  const res = await install(f.g, await bundle("0.2.0"), { mods: [], bootStart: false }, f.opts({
-    healthTimeoutMs: 15000,
-    running: () => { early = true; writeFileSync(join(f.root, "ui.crash"), ""); },
+  const res = await install(f.g, await bundle("0.2.0"), { mods: [], bootStart: true }, f.opts({
+    healthTimeoutMs: 25000,
+    running: () => { early = true; writeFileSync(join(f.root, "ui.crash.part"), dying(f.root, how)); renameSync(join(f.root, "ui.crash.part"), join(f.root, "ui.crash")); },
   }));
   assert.equal(early, true, "the early report was seen");
   assert.equal(res.ok, false);
   assert.equal(res.rolledBack, true);
   assert.equal(readlinkSync(join(f.root, "vendor/tinkerglass/current")), first.plan.dir);
+  assert.match(tgLog(f), /is crashing at the health check, waiting for its end\n.*dji_glasses killed by signal 11/);
+  assert.doesNotMatch(tgLog(f).slice(tgLog(f).indexOf("switching to")).split("starting the stock UI")[0], /: healthy/);
+});
+
+test("a UI that survives a recorded fault is healthy, only later", async () => {
+  const f = await goggles();
+  buildDying(REPO, f.root);
+  f.dev.env = { TG_TEST_DYING_MS: "1000" };
+  f.g = await link(f.dev);
+  writeFileSync(join(f.root, "ui.mode"), "report-then-crash");
+  writeFileSync(join(f.root, "ui.crash"), dying(f.root, "survives"));
+  const res = await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: false }, f.opts());
+  assert.equal(res.ok, true, res.error);
+  assert.match(tgLog(f), /is crashing at the health check[^]*: healthy/);
 });
 
 test("settings: a running session reloads its UI, without the stock UI in between", async () => {
