@@ -38,6 +38,7 @@ Newest first.
   with the flag. Only a mod whose metadata this version cannot read is removed, unless the install
   replaces it; the review says so.
 - The web app no longer says "plan" and "Preview".
+- `tg-usbd` runs from memory: an update without a restart leaves the old version off `/vendor`.
 - Start at power-on stands out on the overview until the goggles first started with it on.
 - `tg install` is the one install command: it takes what `tg mod plan` and `tg mod apply` took,
   shows the review and asks `[y/N]`. `--yes` installs without the question, `--dry-run` shows the
@@ -49,6 +50,7 @@ Newest first.
 - Start at power-on is on or off: `tg boot never` (the kill switch, `tgd safe on|off`) is removed, as
   `tg stop` and `tg boot off` do the same. "Turn off permanently" in the goggles' menu now stops the mods
   and turns start at power-on off. Goggles set to never count as off after the update.
+- A mod whose hook calls itself until the stack is full now leaves a crash record, so the web app and `tg status` can name it.
 - The web app's overview has one button, Stop tinkerglass or Start tinkerglass; Restart tinkerglass is
   under More.
 - The web app's install page lists the pending changes in a panel beside the mods, "When you apply", with Reset. One button
