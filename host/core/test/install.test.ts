@@ -542,6 +542,16 @@ test("a stop over USB without ADB: the end of the link is the sign, and a start 
   assert.equal((await reloadSession(f.g, f.opts())).ok, true);
 });
 
+test("a stop over USB whose link stays is not called stopped because it was closed here", async () => {
+  const f = await goggles();
+  await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: false }, f.opts());
+  const open = f.g.link;
+  open.stop = async () => ({ code: 0, message: "", ending: true }) as Awaited<ReturnType<typeof open.stop>>;   // accepted, and then nothing comes of it
+  await assert.rejects(stopSession(f.g, f.opts({ linkEndTimeoutMs: 300, reconnect: () => Promise.reject(new Error("no ADB device")) })), /no ADB device/);
+  f.g = await link(f.dev);
+  assert.equal((await status(f))?.session.running, true, "it was never stopped");
+});
+
 test("an update whose link ends with the old session goes on looking for the goggles, and starts the new version", async () => {
   const { f } = await linkEndsWithTheSession();
   const lines: string[] = [], said = "several ADB devices (one, two): use --serial";

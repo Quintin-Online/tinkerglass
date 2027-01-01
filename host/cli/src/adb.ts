@@ -226,8 +226,9 @@ export class AdbDevice implements Device {
 
 /** The connected goggles, or those named by --serial / $ANDROID_SERIAL. SELinux stays as it is: the host's server switches it when
  *  it starts (adblink.ts). `platformHint`: what the DUML handshake said, for goggles whose properties do not say. `boot`: the boot
- *  ID of the goggles this command already works with, which tells them from others that were plugged in meanwhile. */
-export async function connectDevice(serial?: string, platformHint?: string, boot?: string): Promise<AdbDevice> {
+ *  ID of the goggles this command already works with, which tells them from others that were plugged in meanwhile; null when it
+ *  works with some but could not read it: then only a device that is alone, or named, can be taken for them. */
+export async function connectDevice(serial?: string, platformHint?: string, boot?: string | null): Promise<AdbDevice> {
   if (!adbAvailable()) throw new Error("adb not found: install Android platform-tools (or set $ADB)");
   const want = serial ?? process.env.ANDROID_SERIAL;
   const devs = (await adbDevices()).filter((d) => d.state === "device");
@@ -245,6 +246,9 @@ export async function connectDevice(serial?: string, platformHint?: string, boot
     if (r.out.toString().trim() !== "device") throw new Error(`device ${want} not connected (adb devices)`);
     return open(want);
   }
+  if (boot === null && !want && devs.length > 1)
+    throw new Error(`which goggles this command began with is not known, and adb has ${devs.length} devices (${devs.map(adbName).join("; ")}): `
+      + "connect only those goggles, or name them with --serial=<serial>");
   let found = want ? devs.filter((d) => d.serial === want) : gogglesAmong(devs);
   if (want && !found.length) throw new Error(`device ${want} not connected (adb devices)`);
   // goggles the handshake named whose product is none of the contract's: DJI's build property tells them from a phone, which

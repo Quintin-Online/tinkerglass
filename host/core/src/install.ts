@@ -38,6 +38,8 @@ export interface SessionOpts {
   switchTimeoutMs?: number;
   /** how long to look for the goggles again after the link went (tests) */
   relinkTimeoutMs?: number;
+  /** how long the link may stay after the goggles accepted a stop (tests) */
+  linkEndTimeoutMs?: number;
   session?: (p: SessionProgress) => void;
   running?: (s: TgdStatus) => void;
   /** tgd's log lines while a change runs; `writing`: /vendor or the boot trigger is being written */
@@ -97,8 +99,8 @@ const RELINK_MS = 30_000;
 /** The link in use, replaced when it goes (`reconnect`). */
 export class Conn {
   g: LinkGoggles;
-  /** the goggles accepted a stop that ends the link */
-  stopping = false;
+  /** the link ended after the goggles accepted a stop that ends it */
+  ended = false;
   /** the last `reach` found no link in its time */
   expired = false;
   private readonly o: SessionOpts;
@@ -143,9 +145,8 @@ export class Conn {
   async stop(log: (s: string) => void): Promise<string> {
     const d = await (await this.reach()).link.stop(this.o.detail);
     if (!d.ending) return d.message;
-    this.stopping = true;
     log("the mods stop, and with them the USB link; reconnecting…");
-    await linkGone(this.g, device.limits.ui_settle_s * 1000 + 15_000);
+    this.ended = await linkGone(this.g, this.o.linkEndTimeoutMs ?? device.limits.ui_settle_s * 1000 + 15_000);
     await this.reach("stop", true);
     // the server answered before tgd's stop ended: the session may report running a moment longer
     const end = Date.now() + 2 * device.limits.stop_timeout_ms;
@@ -165,7 +166,7 @@ export class Conn {
 export async function stopSession(g: LinkGoggles, o: SessionOpts): Promise<string> {
   const c = new Conn(g, { relinkTimeoutMs: 2000, ...o });
   try { return await c.stop(o.log); } catch (e) {
-    if (!c.down || !c.stopping) throw e;
+    if (!c.down || !c.ended) throw e;   // a link that stayed was closed here: that says nothing
     return STOPPED;
   }
 }
@@ -182,13 +183,14 @@ async function startedStatus(c: Conn, ms = 10_000, mayBeOff = false): Promise<Tg
   }
 }
 
-/** Resolves once the link went (or after `ms`). */
-async function linkGone(g: LinkGoggles, ms: number) {
+/** Resolves once the link went: true, or false after `ms`. */
+async function linkGone(g: LinkGoggles, ms: number): Promise<boolean> {
   const end = Date.now() + ms;
   while (!g.link.lost && Date.now() < end) {
     await g.link.status(2000).catch(() => {});
     if (!g.link.lost) await sleep(300);
   }
+  return !!g.link.lost;
 }
 
 /** Whether the session comes to run `dir` within the time a switch it took may need: the old UI's
