@@ -71,6 +71,8 @@ Newest first.
 
 ### Web app and CLI
 
+- A panel's screen capture works in a Chrome that refuses the captured frames across the panel's sandbox (the panel closed with
+  "panel connection closed"): the panel asks the app for bitmaps instead.
 - `tg dev open network` starts the network switch again (it is core.network's since the move), and `tg dev open` with an app that is
   not installed is an error instead of "started".
 - When an installed mod was built with a newer SDK than the tinkerglass being installed, the error names the mod, and `tg install`
