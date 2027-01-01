@@ -15,7 +15,7 @@ const HELLO_CLOSE_MS = 1500;
  *  are absent, not in tinkerglass USB mode, both link interfaces are held by other programs, or the
  *  protocol version does not match (caller falls back to ADB with its own server). Throws when two
  *  pairs are there and nothing tells which: `boot` is the boot ID of those this command works with. */
-export async function connectCliUsb(client: string, boot?: string): Promise<ControlLink | null> {
+export async function connectCliUsb(client: string, boot?: string | null): Promise<ControlLink | null> {
   if (process.platform === "win32") {
     const pipe = await openWindowsLinkPipe().catch(() => null);
     if (!pipe) return null;
@@ -57,9 +57,10 @@ export async function connectCliUsb(client: string, boot?: string): Promise<Cont
 }
 
 export interface FallbackDeps {
-  /** `boot`: on a reconnect, the boot ID of the goggles connected at the start (others may have been plugged in since) */
-  tryUsb: (boot?: string) => Promise<LinkGoggles | null>;
-  connectAdb: (boot?: string) => Promise<LinkGoggles>;
+  /** `boot`: on a reconnect, the boot ID of the goggles connected at the start (others may have been plugged in since), null when it could
+   *  not be read */
+  tryUsb: (boot?: string | null) => Promise<LinkGoggles | null>;
+  connectAdb: (boot?: string | null) => Promise<LinkGoggles>;
   forceAdb?: boolean;
   /** Brief retries for USB after a session switch / handover on the same USB interface. */
   usbRetries?: number;
@@ -81,7 +82,7 @@ async function bootId(g: LinkGoggles): Promise<string | null> {
  *  stop this host made), refusing a different goggles than the one connected at the start. */
 export async function openCliGoggles(deps: FallbackDeps): Promise<{ g: LinkGoggles; reconnect: Reconnect }> {
   const sleep = deps.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms)));
-  const openOnce = async (retries: number, adb = !!deps.forceAdb, boot?: string): Promise<LinkGoggles> => {
+  const openOnce = async (retries: number, adb = !!deps.forceAdb, boot?: string | null): Promise<LinkGoggles> => {
     if (!adb) {
       for (let i = 0; i <= retries; i++) {
         const usb = await deps.tryUsb(boot);
@@ -95,7 +96,7 @@ export async function openCliGoggles(deps: FallbackDeps): Promise<{ g: LinkGoggl
   const g = await openOnce(0);
   const id = await bootId(g);
   const reconnect: Reconnect = async (o) => {
-    const n = await openOnce(g.via === "usb" ? (deps.usbRetries ?? 3) : 0, !!deps.forceAdb || !!o?.ended, id ?? undefined);
+    const n = await openOnce(g.via === "usb" ? (deps.usbRetries ?? 3) : 0, !!deps.forceAdb || !!o?.ended, id);
     if (id) {
       const nid = await bootId(n);
       if (nid !== id) {
