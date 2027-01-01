@@ -4,6 +4,7 @@ import { EventEmitter } from "node:events";
 import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 import { PassThrough } from "node:stream";
 import { registerHooks } from "node:module";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -123,4 +124,52 @@ test("a failed `adb devices` is an error, not an empty list", { skip: process.pl
     `const { adbDevices } = await import(${JSON.stringify(url)}); await adbDevices().then(() => console.log("listed"), (e) => console.log(e.message));`],
     { env: { ...process.env, ADB: "false" }, encoding: "utf8", timeout: 20000 });
   assert.match(p.stdout, /^adb devices failed: exit 1/, p.stderr);
+});
+
+/** `connectDevice(...args)` with an adb that lists `lines`; each device's boot ID is "boot-" and its port or serial. */
+function connectAmong(lines: string[], args: (string | undefined)[], env: NodeJS.ProcessEnv = {}): string {
+  const dir = mkdtempSync(join(tmpdir(), "tg-adb-"));
+  try {
+    writeFileSync(join(dir, "adb"), `#!/bin/sh
+case "$1" in
+version) exit 0 ;;
+devices) printf 'List of devices attached\\n%s\\n\\n' "$LINES_"; exit 0 ;;
+esac
+case "$3 $4" in
+"get-state ") echo device; exit 0 ;;
+*boot_id*) echo "boot-$2" ;;
+*getprop*) [ "$2" = phone ] && echo raven || echo e3t_zv902 ;;
+esac
+echo "__tg_rc=0"
+`, { mode: 0o755 });
+    const url = new URL("../src/adb.ts", import.meta.url).href;
+    const p = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e",
+      `const { connectDevice } = await import(${JSON.stringify(url)});
+       const args = JSON.parse(process.env.ARGS_).map((a) => a ?? undefined);
+       await connectDevice(...args).then((d) => console.log("connected", d.serial), (e) => console.log(e.message));`],
+      { env: { ...process.env, ANDROID_SERIAL: undefined, ADB: join(dir, "adb"), LINES_: lines.join("\n"), ARGS_: JSON.stringify(args), ...env }, encoding: "utf8", timeout: 20000 });
+    return p.stdout.trim() || p.stderr;
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+test("the goggles are picked among ADB devices, never a phone; two pairs need a name, or the boot they are known by", { skip: process.platform === "win32" }, () => {
+  const phone = "phone          device usb:5-1.2 product:raven model:Pixel_6_Pro device:raven transport_id:1";
+  const one = "G1             device usb:5-1.1 product:e3t_zv902 model:E3T device:e3t_zv902 transport_id:2";
+  const n3 = "N3             device usb:5-1.3 product:e3t_zv300 model:E3T device:e3t_zv300 transport_id:3";
+  const same = (port: string) => `987654321ABCDEF device usb:${port} product:e3t_zv902 model:E3T device:e3t_zv902 transport_id:4`;
+  const among = (lines: string[], ...args: (string | undefined)[]) => connectAmong(lines, args);
+  assert.equal(among([phone, one]), "connected G1");
+  assert.equal(among(["tablet unauthorized usb:5-4 transport_id:9", one]), "connected G1");
+  assert.match(among([phone]), /^no goggles among the ADB devices: .*tg adb.*\(adb has Pixel_6_Pro phone at usb:5-1\.2\)$/);
+  assert.equal(among([]), "no ADB device: connect the goggles and run tg adb to enable ADB");
+  assert.equal(among(["G1 device"]), "connected G1", "an adb that says nothing about it");
+  assert.equal(among([phone], undefined, "zv902"), "connected phone", "goggles that only the handshake knows");
+  assert.match(among([one, phone, n3]), /^several goggles on ADB \(E3T G1 at usb:5-1\.1; E3T N3 at usb:5-1\.3\): --serial must name one/);
+  assert.equal(among([one, phone, n3], "N3"), "connected N3");
+  assert.equal(among([one, phone, n3], undefined, undefined, "boot-N3"), "connected N3", "a reconnect finds its pair");
+  assert.equal(among([one, n3], undefined, undefined, "boot-other"), "none of the goggles on ADB are the ones connected at the start");
+  assert.match(among([same("5-1.1"), same("5-1.3")], "987654321ABCDEF"), /several goggles on ADB .*usb:5-1\.1.*usb:5-1\.3/);
+  assert.equal(among([same("5-1.1"), same("5-1.3")], undefined, undefined, "boot-usb:5-1.3"), "connected usb:5-1.3", "two pairs with one serial");
+  assert.equal(among([same("5-1.1"), same("5-1.3")], "usb:5-1.3"), "connected usb:5-1.3");
+  assert.equal(connectAmong([one, n3], [], { ANDROID_SERIAL: "N3" }), "connected N3");
 });
