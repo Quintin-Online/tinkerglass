@@ -153,11 +153,11 @@ export class Conn {
 const adrift = (dir: string, previous: string | undefined) =>
   `no link to the goggles, so ${dir} is installed but may not run. Connect them again, then \`tg start\`${previous ? `, or \`tg rollback\` and \`tg start\` for ${previous}` : ""} (in the app: Reconnect, then Start)`;
 
-/** The status once the session that was just started says what it runs: a start answers before it does. */
-async function startedStatus(c: Conn, ms = 10_000): Promise<TgdStatus | null> {
+/** The status once the session that was just started says what it runs: a start answers before it does. `mayBeOff`: none may run. */
+async function startedStatus(c: Conn, ms = 10_000, mayBeOff = false): Promise<TgdStatus | null> {
   for (const end = Date.now() + ms; ; await sleep(STOP_POLL_MS)) {
     const s = await c.status().catch(() => null);
-    if (s?.session.info?.dir || Date.now() >= end) return s;
+    if (s?.session.info?.dir || mayBeOff && s && !s.session.running || Date.now() >= end) return s;
   }
 }
 
@@ -380,7 +380,7 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
       let step = "stop";
       try {
         if (again) await c.reach();
-        const now = again ? (await startedStatus(c, 5000))?.session : undefined;   // one that just started says what it runs a moment later
+        const now = again ? (await startedStatus(c, 5000, true))?.session : undefined;   // one that just started says what it runs a moment later
         if (again ? now?.info && now.info.dir !== plan.dir : switching) await c.stop(log).finally(() => opts.stopped?.());
         step = "start";
         if (!now?.running || now.info && now.info.dir !== plan.dir) {
