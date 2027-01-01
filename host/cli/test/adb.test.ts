@@ -127,7 +127,7 @@ test("a failed `adb devices` is an error, not an empty list", { skip: process.pl
 });
 
 /** `connectDevice(...args)` with an adb that lists `lines`; each device's boot ID is "boot-" and its port or serial. */
-function connectAmong(lines: string[], args: (string | undefined)[], env: NodeJS.ProcessEnv = {}): string {
+function connectAmong(lines: string[], args: (string | null | undefined)[], env: NodeJS.ProcessEnv = {}): string {
   const dir = mkdtempSync(join(tmpdir(), "tg-adb-"));
   try {
     writeFileSync(join(dir, "adb"), `#!/bin/sh
@@ -146,9 +146,9 @@ echo "__tg_rc=0"
     const url = new URL("../src/adb.ts", import.meta.url).href;
     const p = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e",
       `const { connectDevice } = await import(${JSON.stringify(url)});
-       const args = JSON.parse(process.env.ARGS_).map((a) => a ?? undefined);
+       const args = JSON.parse(process.env.ARGS_).map((a) => a === "" ? undefined : a);
        await connectDevice(...args).then((d) => console.log("connected", d.serial), (e) => console.log(e.message));`],
-      { env: { ...process.env, ANDROID_SERIAL: undefined, ADB: join(dir, "adb"), LINES_: lines.join("\n"), ARGS_: JSON.stringify(args), ...env }, encoding: "utf8", timeout: 20000 });
+      { env: { ...process.env, ANDROID_SERIAL: undefined, ADB: join(dir, "adb"), LINES_: lines.join("\n"), ARGS_: JSON.stringify(args.map((a) => a === undefined ? "" : a)), ...env }, encoding: "utf8", timeout: 20000 });
     return p.stdout.trim() || p.stderr;
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
@@ -158,7 +158,7 @@ test("the goggles are picked among ADB devices, never a phone; two pairs need a 
   const one = "G1             device usb:5-1.1 product:e3t_zv902 model:E3T device:e3t_zv902 transport_id:2";
   const n3 = "N3             device usb:5-1.3 product:e3t_zv300 model:E3T device:e3t_zv300 transport_id:3";
   const same = (port: string) => `987654321ABCDEF device usb:${port} product:e3t_zv902 model:E3T device:e3t_zv902 transport_id:4`;
-  const among = (lines: string[], ...args: (string | undefined)[]) => connectAmong(lines, args);
+  const among = (lines: string[], ...args: (string | null | undefined)[]) => connectAmong(lines, args);
   assert.equal(among([phone, one]), "connected G1");
   assert.equal(among(["tablet unauthorized usb:5-4 transport_id:9", one]), "connected G1");
   assert.match(among([phone]), /^no goggles among the ADB devices: .*tg adb.*, or name it with --serial=<serial> \(adb has Pixel_6_Pro phone at usb:5-1\.2\)$/);
@@ -176,6 +176,12 @@ test("the goggles are picked among ADB devices, never a phone; two pairs need a 
   assert.equal(among([phone, n3], undefined, undefined, "boot-G1"), "the goggles connected at the start are not on ADB", "also with one pair left");
   assert.equal(among([phone, n3], undefined, undefined, "boot-N3"), "connected N3");
   assert.equal(among([n3], "N3", undefined, "boot-G1"), "the goggles connected at the start are not on ADB");
+  // a reconnect that does not know which goggles it had: only what is alone, or named
+  assert.equal(among([phone, n3]), "connected N3", "at the start the phone is no matter");
+  assert.match(among([phone, n3], undefined, undefined, null), /^which goggles this command began with is not known, and adb has 2 devices \(Pixel_6_Pro phone at usb:5-1\.2; E3T N3 at usb:5-1\.3\): connect only those goggles, or name them with --serial=<serial>$/);
+  assert.equal(among([n3], undefined, undefined, null), "connected N3");
+  assert.equal(among([phone, n3], "N3", undefined, null), "connected N3");
+  assert.match(among([phone], undefined, undefined, null), /^no goggles among the ADB devices/);
   assert.match(among([same("5-1.1"), same("5-1.3")], "987654321ABCDEF"), /several goggles on ADB .*usb:5-1\.1.*usb:5-1\.3/);
   assert.equal(among([same("5-1.1"), same("5-1.3")], undefined, undefined, "boot-usb:5-1.3"), "connected usb:5-1.3", "two pairs with one serial");
   assert.equal(among([same("5-1.1"), same("5-1.3")], "usb:5-1.3"), "connected usb:5-1.3");

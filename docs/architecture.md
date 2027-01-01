@@ -680,8 +680,8 @@ open); `--adb` or `--serial=S` forces ADB, and `--pr`/`--bundle` on read command
 uses that bundle's server over ADB. When `tg` falls back to ADB it uses this tree's server (built
 with the NDK and kept while `device/` and `contract/` are unchanged, else the CI bundle's of this
 commit) or `--bundle`/`--pr`.
-A reconnect of `tg` finds the goggles it began with by their boot ID; where that could not be read at the start, it takes the
-only goggles it finds, so connect just one pair then.
+A reconnect of `tg` finds the goggles it began with by their boot ID; where that could not be read at the start, it takes a
+device over ADB only when that is the only one there, or the one `--serial` names.
 
 **The fallback rule.** A transport that works is not switched. When the link drops and no
 operation runs, the web app connects again in the default order — the link once, then ADB with
