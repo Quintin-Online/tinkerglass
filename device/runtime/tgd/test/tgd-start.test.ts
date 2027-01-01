@@ -161,6 +161,7 @@ describe("start", () => {
     try { await until(() => out.includes(said)); await body(); }
     finally { c.kill("SIGKILL"); await exited(c); }
   }
+  const log = (r: Root) => read(r, "data/tinkerglass/log/tinkerglass.log");
   const PAUSED = /boot start paused/;   // the first thing a boot with its attempts used up says once it has the lock
 
   for (const mode of ["start", "boot"] as const) test(`a question whether a session runs does not refuse a ${mode}`, async () => {
@@ -199,14 +200,31 @@ describe("start", () => {
     });
   });
 
-  test("starts beside a program that asks all the time", async () => {
-    const r = withEnv(makeRoot(), { TG_TEST_LOCK_MS: "5000" });
+  test("starts beside two programs that ask all the time", async () => {
+    const r = makeRoot();   // as long as on the goggles
     installArmed(r);
     writeFileSync(join(r.dir, "data/tinkerglass/state/attempts"), "9\n");
-    await asked(r, ["loop"], "", async () => {
+    await asked(r, ["loop"], "", () => asked(r, ["loop"], "", async () => {
       for (let i = 0; i < 40; i++) assert.equal(await exited(session(r, "boot")), 0);
+    }));
+    assert.equal(log(r).split("\n").filter((l) => PAUSED.test(l)).length, 40, "each got the lock");
+  });
+
+  test("the lock never free though no session has it: a boot leaves the stock UI and says so, a detached start fails", async () => {
+    const r = withEnv(makeRoot(), { TG_TEST_LOCK_MS: "200" });
+    installArmed(r);
+    const ctlBefore = ctl(r);
+    await asked(r, ["slow", "60000"], "asked", async () => {
+      rmSync(join(r.dir, CACHE), { recursive: true });   // a boot uses the trigger up
+      assert.equal(await exited(session(r, "boot")), 0);
+      assert.match(log(r), / E\W.*boot: cannot take the session lock/);
+      assert.ok(triggerPresent(r), "the next boot starts");
+      assert.equal(read(r, "data/tinkerglass/state/attempts").trim(), "0", "not an attempt");
+      const res = tgd(r, "start", "--detach");
+      assert.equal(res.ok, false);
+      assert.match(String(res.error), /cannot take the session lock/);
     });
-    assert.equal(read(r, "data/tinkerglass/log/tinkerglass.log").split("\n").filter((l) => PAUSED.test(l)).length, 40, "each got the lock");
+    assert.equal(ctl(r), ctlBefore, "the stock UI was not touched");
   });
 
   test("a second session is refused at once, at a boot too, which the log says", async () => {
@@ -214,6 +232,7 @@ describe("start", () => {
     installArmed(r);
     await withHealthy(r, () => {
       assert.match(String(tgd(r, "start").error), /already running/);
+      assert.equal(tgd(r, "start", "--detach").detached, true, "asked for twice: it runs");
       rmSync(join(r.dir, CACHE), { recursive: true });   // a boot uses the trigger up
       assert.equal(tgd(r, "boot").ok, true);
       assert.match(read(r, "data/tinkerglass/log/tinkerglass.log"), /boot: a session is already running/);
