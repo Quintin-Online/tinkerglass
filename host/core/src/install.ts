@@ -400,10 +400,11 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
   if (!switched) {
     // twice when the link went meanwhile and was not already looked for in vain: then by what the goggles say is running
     for (let again = false; ; again = true) {
-      let step = "stop";
+      let step = "reconnect";
       try {
         if (again) await c.reach();
         const now = again ? (await startedStatus(c, 5000, true))?.session : undefined;   // one that just started says what it runs a moment later
+        step = "stop";
         if (again ? now?.info && now.info.dir !== plan.dir : switching) await c.stop(log).finally(() => opts.stopped?.());
         step = "start";
         if (!now?.running || now.info && now.info.dir !== plan.dir) {

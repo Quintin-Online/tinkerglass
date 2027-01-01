@@ -263,7 +263,7 @@ export async function connectDevice(serial?: string, platformHint?: string, boot
   // goggles the handshake named whose product is none of the contract's: DJI's build property tells them from a phone, which
   // may be all adb lists while they are still coming back
   if (!found.length && platformHint) {
-    const dji = await Promise.all(devs.map((d) => new AdbDevice(adbSelector(d, devs)).sh("getprop ro.dji.build.version").then((r) => r.out.trim(), () => "")));
+    const dji = await Promise.all(devs.map((d) => new AdbDevice(adbSelector(d, devs)).sh("getprop ro.dji.build.version", ASK_MS).then((r) => r.out.trim(), () => "")));
     found = devs.filter((_, i) => dji[i]);
   }
   if (!found.length) {
