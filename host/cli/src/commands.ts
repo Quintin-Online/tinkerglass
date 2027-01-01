@@ -129,7 +129,7 @@ let adbGoggles_: AdbDevice | null = null;
 
 /** Every device command: a USB link interface first (the lowest free one), falling back to ADB
  *  with the host's own server (same rule as the web app). `--adb`, `--serial=S` or
- *  $ANDROID_SERIAL forces ADB (USB picks the first goggles it finds, not the named ones). */
+ *  $ANDROID_SERIAL forces ADB (USB knows no names: two pairs on it are an error). */
 async function linked(o: DeviceOpts & BundleOpts, opts?: { forceAdb?: boolean }): Promise<{
   g: LinkGoggles;
   reconnect: Reconnect;
@@ -140,13 +140,13 @@ async function linked(o: DeviceOpts & BundleOpts, opts?: { forceAdb?: boolean })
   let lastDev: AdbDevice | null = null;
   const { g, reconnect } = await openCliGoggles({
     forceAdb,
-    tryUsb: async () => {
+    tryUsb: async (boot) => {
       // the client name as over ADB, where it is the server's build: this tree's
-      const link = await connectCliUsb(`tg ${buildVersion(ROOT)}`);
+      const link = await connectCliUsb(`tg ${buildVersion(ROOT)}`, boot);
       return link ? new LinkGoggles(link, "usb") : null;
     },
-    connectAdb: async () => {
-      const dev = await connectDevice(o.serial);
+    connectAdb: async (boot) => {
+      const dev = await connectDevice(o.serial, undefined, boot);
       lastDev = adbGoggles_ = dev;
       return adbGoggles(o, dev);
     },
@@ -639,9 +639,9 @@ deviceOptions(program.command("uninstall").description("remove tinkerglass from 
 const ARMED_NOTE = `armed. ${bootStartText("with tg boot on")}\ntg status shows the last boot.`;
 
 deviceOptions(program.command("stop").description("stop the mods; the stock UI comes back"))
-  .action(act<DeviceOpts>((r) => withGoggles(r, async ({ g }) => {
-    const s = await g.link.stop();
-    r.out(s.message || "stopped", { ok: true, message: s.message });
+  .action(act<DeviceOpts>((r) => withGoggles(r, async ({ g, firmware, o }) => {
+    const message = await backendOf(firmware(null)).stop(g, o(r.out)) || "stopped";
+    r.out(message, { ok: true, message });
     return 0;
   })));
 
