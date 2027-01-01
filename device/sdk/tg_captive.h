@@ -4,7 +4,8 @@
  * internet route; while a mod holds this, its leases name the goggles as both.
  *
  * The mod runs the DNS server (UDP port 53) and the page (port 80) itself, on 192.168.4.1, and must answer both while
- * it holds: a device on the hotspot has no other DNS then. Hold before the hotspot starts, or while it is up: a device that has
+ * it holds: a device on the hotspot has no other DNS then. Answer only the phones' probe names and refuse the rest, so
+ * that a PC with another uplink goes on to that one's DNS. Hold before the hotspot starts, or while it is up: a device that has
  * its address already learns of it when it joins again. One mod at a time, the last one that holds.
  *
  * The file counts only while its writer lives. After a release or a crash new leases are as without a page, and a device
