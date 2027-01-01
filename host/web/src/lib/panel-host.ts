@@ -360,7 +360,8 @@ export class PanelSession {
     if (!this.capture || this.capture.id !== id) return;
     const capture = this.capture, frame = capture.unconfirmed;
     capture.bitmaps = true;
-    capture.inFlight = 0;
+    // one request for each refused frame, which the panel never reports as received
+    if (capture.inFlight > 0) capture.inFlight--;
     if (frame) void this.resend(capture, frame);
   }
 

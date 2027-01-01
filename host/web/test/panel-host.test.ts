@@ -421,6 +421,27 @@ test("after the panel asks for bitmaps, frames go as bitmaps with their timestam
   } finally { globalThis.createImageBitmap = original; await f.host.close(); f.port.close(); }
 });
 
+test("a bitmap request gives back the refused frame's place only", async () => {
+  let send!: (frame: VideoFrame) => void;
+  const original = globalThis.createImageBitmap;
+  globalThis.createImageBitmap = (async () => new ArrayBuffer(8)) as unknown as typeof createImageBitmap;
+  const f = fixture(undefined, undefined, undefined, false, undefined, async () => captureSource([], (enqueue) => { send = enqueue; }));
+  const frames = () => f.events.filter((e) => e.event === "capture.frame").length;
+  try {
+    assert.equal((await f.request("capture.start", start(3))).ok, true);
+    for (let i = 0; i < 2; i++) { send(fakeFrame([], i)); await settle(); }
+    f.port.postMessage({ version: 1, event: "capture.bitmap", capture: 3 });
+    await settle();
+    for (let i = 0; i < 2; i++) { send(Object.assign(fakeFrame([], i), { timestamp: i, duration: null })); await settle(); }
+    // the second refusal arrives after bitmaps were sent: they still count
+    f.port.postMessage({ version: 1, event: "capture.bitmap", capture: 3 });
+    await settle();
+    const before = frames();
+    for (let i = 0; i < 6; i++) { send(Object.assign(fakeFrame([], i), { timestamp: i, duration: null })); await settle(); }
+    assert.equal(frames() - before, 1);
+  } finally { globalThis.createImageBitmap = original; await f.host.close(); f.port.close(); }
+});
+
 test("a panel that takes the frames as they are gets no copies", async () => {
   let send!: (frame: VideoFrame) => void;
   let copies = 0, open = 0;
