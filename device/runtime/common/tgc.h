@@ -58,6 +58,8 @@ int tgc_copy_file(const char *src, const char *dst, mode_t mode);
  * only ever added at the end: an older tgd reads a newer line. */
 #define TGC_SESSION_FMT "mode=%s tgd=%d ui=%d started=%lld healthy=%d dir=%s version=%s"
 #define TGC_HEALTH_FMT "pid=%d loaded=%d expected=%d frames=%ld t=%d"
+/* How the loader's record in run/crash begins: the process that crashed, and when (tgc_mono_ms). */
+#define TGC_CRASH_FMT "pid=%d at=%lld "
 
 /* TEMPORARY, remove in 0.6.0: v0.4.0 could set start at power-on to "never" (state/disabled, next to
  * an `armed` that stayed). It is off now. A trigger left in /cache is removed by the next tgd boot.
@@ -119,7 +121,7 @@ typedef struct {
     char key[TGC_CFG_KEY];
     char def[TGC_CFG_VALUE];
     char label[64];
-    char opts[1024];                     /* enum: "a|b|c" (16 options of 60 characters); int: "min|max|step[|unit]" */
+    char opts[1536];                     /* enum: "a|b|c" (24 options of 60 characters); int: "min|max|step[|unit]" */
     int live;
 } tgc_cfg_field;
 

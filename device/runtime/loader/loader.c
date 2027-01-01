@@ -147,7 +147,8 @@ static void on_crash(int sig, siginfo_t *si, void *ucv) {
     memset(&di, 0, sizeof di);
     if (pc && dladdr((void *)pc, &di) && di.dli_fname) lib = di.dli_fname;   /* best effort */
     char line[512];
-    snprintf(line, sizeof line, "sig=%d pc=0x%lx addr=0x%lx lib=%s\n", sig, pc,
+    /* a child the UI forked has this handler too: the record says whose it is, and when (tgd's ui_dying) */
+    snprintf(line, sizeof line, TGC_CRASH_FMT "sig=%d pc=0x%lx addr=0x%lx lib=%s\n", (int)getpid(), (long long)tgc_mono_ms(), sig, pc,
              (unsigned long)(si ? si->si_addr : 0), lib);
     write_small(g_crash_path, line);
     sigaction(sig, &g_old[sig], NULL);       /* hand over to the previous handler */
@@ -159,7 +160,7 @@ static void install_crash_handler(void) {
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
     sa.sa_sigaction = on_crash;
-    sa.sa_flags = SA_SIGINFO;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;  /* bionic gives every thread a signal stack; a hook that calls itself has used up its own */
     sigemptyset(&sa.sa_mask);
     for (size_t i = 0; i < sizeof sigs / sizeof sigs[0]; i++) sigaction(sigs[i], &sa, &g_old[sigs[i]]);
 }

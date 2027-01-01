@@ -40,10 +40,13 @@ import { enableAdb, NoDeviceChosenError, UnknownDeviceError, UsbClaimError, UsbH
 import { setClock, type ClockReading } from "#core/clock.ts";
 import { readUnitPolicy } from "#core/permissive.ts";
 import { connection } from "./connection.svelte.ts";
+import { draft } from "./mod-draft.svelte.ts";
+import type { NamedMod } from "./mod-review.ts";
+import { canLeaveOut } from "./without.ts";
 import { keptLog, keepLog, LINES, maskDeviceLabel, stamped } from "./keptlog.ts";
 import { LiveBundleLoader, type LiveBundleState } from "./live-bundle.ts";
 import { linkCanTakeOver } from "./transport.ts";
-import { timeline, updateConnectWait, type ConnectWait, type Timeline } from "./progress.ts";
+import { installFailure, timeline, updateConnectWait, type ConnectWait, type Timeline } from "./progress.ts";
 import { desktopBridge, dumlUsb } from "./desktop.ts";
 import { BUNDLES, PREVIEW_PR, SOURCE } from "./site.ts";
 import { BUSY_LOCK } from "./update.svelte.ts";
@@ -114,6 +117,8 @@ class App {
   get localBundle(): Bundle | null { return this.live.bundle; }
   lines = $state<string[]>(keptLog());
   error = $state<string | null>(null);
+  /** the install that `error` is about: the mods it was to bring, and the one that most likely crashed it */
+  failed = $state.raw<{ mods: NamedMod[]; suspect: NamedMod | null } | null>(null);
   /** set when WebUSB cannot claim the DUML interface (Connect shows the combined driver/udev help box) */
   claimError = $state<string | null>(null);
   /** who has the goggles instead, when that is why the last operation failed (only the desktop app knows) */
@@ -131,6 +136,8 @@ class App {
    *  (the pill keeps its width, so nothing moves) */
   savedFor = $state<string | null>(null);
   private savedTimer: ReturnType<typeof setTimeout> | undefined;
+  /** An operation runs that the Mods page would get in the way of; a short save of a setting does not count. */
+  get occupied() { return !!this.op || (!!this.busy && this.busy !== "Saving"); }
   /** progress of the operation that is running (install, update, restart, save) */
   progress = $state<Timeline | null>(null);
   /** what that operation is, for the progress view */
@@ -200,6 +207,11 @@ class App {
   /** running for display: healthy, or the early report says so */
   get running() { return isRunning(this.status); }
   get suspect() { return suspect(this.status); }
+  /** Whether going on without this mod can be offered; not while it is unknown what is on the goggles. */
+  canLeaveOut(id: string | null | undefined): boolean {
+    const pending = draft.fits(this.status) ? [...draft.selectedMods.map((mod) => mod.id), ...draft.selectedLocal, ...this.failed?.mods.map((mod) => mod.id) ?? []] : [];
+    return !this.writeUnknown && !this.outdated && canLeaveOut(id, this.status?.mods?.map((mod) => mod.id) ?? [], pending);
+  }
   /** what this site's bundle would change on the goggles (a new version, a changed mod), or null */
   get update(): Update | null {
     if (!this.status?.installed || !this.bundle) return null;
@@ -355,7 +367,7 @@ class App {
    *  end up in `error`. Of several nested or overlapping ones, `busy` names the newest that
    *  still runs. */
   private async guard(label: string, fn: () => Promise<void>): Promise<boolean> {
-    if (!this.busy) { this.error = null; this.claimError = null; this.noneChosen = false; this.held = null; }
+    if (!this.busy) { this.error = null; this.failed = null; this.claimError = null; this.noneChosen = false; this.held = null; }
     this.labels.push(label);
     this.busy = label;
     // shared locks coexist: overlapping and nested calls each hold their own
@@ -1020,10 +1032,13 @@ class App {
 
   /** ADB that ensureGoggles took for the marketplace page because no way to the goggles was up. */
   private marketplaceAdb = false;
+  /** the way back to the link after the page was left: who comes back meanwhile waits for it */
+  private releasing: Promise<void> | undefined;
 
   /** The marketplace reads the installed set and prepares plans through `g`. Right after an install
    *  the control link is still being re-opened and there is none; use ADB until it is back. */
   async ensureGoggles(): Promise<void> {
+    await this.releasing?.catch(() => {});
     if (this.g || this.link || this.busy || !this.usb || this.disconnected || this.lost) return;
     if (this.dev) { await this.overAdb(this.dev); return; }
     const d = await this.connectAdb();
@@ -1039,7 +1054,7 @@ class App {
     if (!this.marketplaceAdb) return;
     this.marketplaceAdb = false;
     if (this.busy || !this.usb || !this.dev || this.link) return;
-    await this.backToLink(false);
+    await (this.releasing = this.backToLink(false));
   }
 
   async installedSnapshot(): Promise<InstalledMods | null> {
@@ -1174,7 +1189,7 @@ class App {
         const selected = confirmed.prepared.plan.mods.filter((mod) => !isCore(mod.manifest.id)).map((mod) => mod.manifest.id);
         if (JSON.stringify(mods) !== JSON.stringify(selected)) throw new Error("selection changed; review the changes again");
       } else if (snapshot?.mods.length) {
-        throw new Error("installed mods require a review of the changes; open Add or remove mods");
+        throw new Error("installed mods require a review of the changes; open Mods");
       }
       const bundle = confirmed?.prepared.bundle ?? await this.loadBundle();
       this.op = {
@@ -1188,6 +1203,7 @@ class App {
       this.bootOffRequested = false;
       this.screen = "working";
       const s = this.session();
+      const named = mods.map((id) => ({ id, name: bundle.meta.mods.find((mod) => mod.manifest.id === id)?.manifest.name ?? id }));
       let g = g0;
       try {
         this.log(`installing over ${g.via === "usb" ? "the USB link" : "ADB"}`);
@@ -1229,12 +1245,16 @@ class App {
           const rate = (u.done - u.firstDone) / Math.max(0.001, (Date.now() - u.firstAt) / 1000);
           if (rate > 0) store("tg.rate", String(Math.round(rate)));
         }
-        if (!res.ok)
-          this.error = this.finalCheck && res.suspect !== undefined
-            ? `tinkerglass started, but stopped before its final check${res.suspect ? ` (most likely ${res.suspect})` : ""}.${res.rolledBack ? " The previous version is back." : ""}${res.rollbackError ? ` ${res.rollbackError}.` : ""}`
-            : `${res.error}${res.rolledBack ? ". The previous version is back." : ""}`;
+        // until then the changes stay, to be applied again
+        if (res.ok) draft.drop();
+        else {
+          this.failed = { mods: named, suspect: named.find(({ id }) => id === res.suspect) ?? null };
+          this.error = installFailure(res, this.finalCheck);
+        }
       } catch (e) {
-        if (e instanceof CommitUnconfirmed) { this.writeUnknown = true; this.writeCheckError = null; }
+        // unconfirmed, the changes may be on the goggles already
+        if (e instanceof CommitUnconfirmed) { this.writeUnknown = true; this.writeCheckError = null; draft.drop(); }
+        else this.failed = { mods: named, suspect: null };
         throw e;
       } finally {
         this.progress = null;
@@ -1422,6 +1442,7 @@ class App {
    *  afterwards. A PC Display stream from this page ends with the connection. */
   disconnect = async () => {
     this.disconnected = true;
+    draft.drop();
     this.deviceQuestion?.answer(false);   // as "Stop here": the connect waiting on it ends
     this.linkBusy = null;
     clearInterval(this.healthTimer);

@@ -695,7 +695,7 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   `$TG_RUN_ROOT/display/overlay`, shown while it holds `display/overlay.lock`).
   A theme can change shapes too: `tg_ui_set_style()` takes a `tg_style` (corner radii, bevelled
   edges, a band behind headings, check boxes, trackbars, a color for dialogs over a translucent
-  card), and a version 2 palette file (`tg_style_file`) carries one after the palette. Colors have
+  card, or `TG_STYLE_PANELS`: the rail and the page as two panels), and a version 2 palette file (`tg_style_file`) carries one after the palette. Colors have
   opacity: a popup shows the goggles' UI through a translucent card, a full-screen app draws it solid.
 - Other SDK library for `use`: `nanopb` (protobuf runtime). `use` is for programs
   (`build.bins`); a preload cannot have it.
@@ -840,6 +840,8 @@ Rules:
 - Hooks run on the UI's threads: no blocking I/O, no sleeping, no locks the UI might hold.
 - Interposed functions (`open`, `ioctl`, …) must also work in processes where `tg_mod_init` was
   never called: `dji_glasses`' children inherit `LD_PRELOAD`. Resolve the real function lazily.
+- Find the function behind a hook with `tg_sym_next(name, NULL)`, or with the address of a static of yours. The hook's own
+  address is that of the first library's hook of that name: with core.display's before yours, yours would call itself.
 - Mods interposing libc functions build with `"cflags": ["-U_FORTIFY_SOURCE"]`.
 - Paths come from `h->path()`; never hard-code device paths.
 - Log with `TG_LOG`; the log is shared, rate-limited and shown in the app.
