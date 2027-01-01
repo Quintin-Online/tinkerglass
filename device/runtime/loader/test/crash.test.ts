@@ -25,5 +25,5 @@ for (const how of ["null", "stack"])
     mkdirSync(join(root, "data/tinkerglass/run"), { recursive: true });
     const r = spawnSync(BIN, [how], { env: { ...process.env, TG_ROOT: root } });
     assert.equal(r.signal, "SIGSEGV");
-    assert.match(readFileSync(join(root, "data/tinkerglass/run/crash"), "utf8"), /^sig=11 pc=.* lib=/);
+    assert.match(readFileSync(join(root, "data/tinkerglass/run/crash"), "utf8"), /^pid=\d+ at=\d+ sig=11 pc=.* lib=/);
   });

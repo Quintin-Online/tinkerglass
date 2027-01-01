@@ -5,7 +5,7 @@
 import type { Bundle } from "./bundle.ts";
 import { device, platformName, type FirmwareInfo } from "./contract.ts";
 import type { LinkGoggles } from "./goggles.ts";
-import { install, reloadSession, setBootMode, startSession, uninstall, type BootMode, type InstallOpts, type InstallResult, type SessionOpts, type SessionResult } from "./install.ts";
+import { install, reloadSession, setBootMode, startSession, stopSession, uninstall, type BootMode, type InstallOpts, type InstallResult, type SessionOpts, type SessionResult } from "./install.ts";
 import type { Plan, Selection } from "./plan.ts";
 import type { TgdStatus } from "./tgd.ts";
 
@@ -27,6 +27,8 @@ export interface Backend extends BackendParts {
   install(g: LinkGoggles, bundle: Bundle, sel: Selection, opts: InstallOpts): Promise<InstallResult>;
   uninstall(g: LinkGoggles, purge: boolean, o: SessionOpts): Promise<{ left: number | null; status: TgdStatus | null }>;
   start(g: LinkGoggles, o: SessionOpts): Promise<SessionResult>;
+  /** comes back once the mods have stopped, with a line for people */
+  stop(g: LinkGoggles, o: SessionOpts): Promise<string>;
   /** apply changed settings: the running UI again, without more of a restart than needed */
   reload(g: LinkGoggles, o: SessionOpts): Promise<SessionResult>;
   /** what happened, as a line for people */
@@ -44,6 +46,7 @@ const versionedBackend: Backend = {
   usbMode: true, rollback: true,
   install, uninstall,
   start: startSession,
+  stop: stopSession,
   reload: (g, o) => reloadSession(g, o),
   setBootMode: (g, mode, o) => setBootMode(g, mode, o.detail),
   setClock: async (g, time) => { const t = time(); return g.link.setClock(t.utcMs, t.zoneMin); },
