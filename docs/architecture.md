@@ -283,7 +283,8 @@ most likely responsible:
 - a best-effort crash handler in the loader records the faulting address and the library that
   contains it (`run/crash`), then chains to the previous handler;
 - `tgd` copies both into `state/last_crash` (removed again when a later start is healthy) and the log; the web app shows "tinkerglass stopped after a
-  crash. Suspected: <mod>" with "Reinstall without it" (a normal reinstall).
+  crash. Most likely cause: <mod>" with "Apply without <mod>", as it does for an install that <mod>
+  made fail: the mod and those that need it are switched off among the pending changes, for the user to apply.
 
 Per-mod quarantine would add state, retries and partial sessions for a case the user resolves in
 one click anyway.
@@ -327,6 +328,11 @@ is not stale for it, and when it does not start (that stop, a failure) it starts
 the stock UI. This is what lets an update over a session's connection (the USB link) change `tgd` without ADB:
 core.link restarts with the session, the USB functions stay (they belong to `tg-usbd`, not the
 session), and the client reconnects on the same interface, with no re-enumeration.
+The running `tgd` loads and checks a new version (index, SDK) only when both have the same `tgd`;
+otherwise the new one does, and is asked first (`tgd check`) while the old UI still runs: a version its
+own `tgd` refuses, or whose `tgd` does not run, leaves the old session as it is. Some untagged builds' supervisors refuse another SDK before handing
+over and keep running: the host sees that the session does not come to run the new version (within the
+old UI's settle time, if that is not over, and 15 s) and stops it and starts the installed one.
 `run/session` names the supervisor's build (`version=`): a supervisor without it predates the
 switch request, so a host stops and starts it instead. A boot session
 that is not yet healthy counts as a good boot when it switches. Restarting a running
@@ -405,7 +411,7 @@ later version keeps three things compatible:
   changes its meaning, so an older version reads what a newer one left.
 
 An in-place switch restarts the UI and mods, not the session's `tgd`. Its old executable, like
-`tg-usbd` or a mod library still mapped by a child, must stay linked: ext4 refuses to remount
+a mod library still mapped by a child, must stay linked: ext4 refuses to remount
 `/vendor` read-only with an open, unlinked inode. The supervisor opens the selected version's
 index under the shared install lock and keeps it open while that version is in use, including
 the wait before launching the new UI. A switch retries a busy lock on its next supervisor tick;
@@ -433,7 +439,7 @@ none current it can delete them.
 An uninstall holds the exclusive `/vendor` lock from before stopping the session until `current` and the run tree are removed. A starting supervisor holds a shared
 lock until it holds `session.lock`, has cleared stale stop requests and resolved the version.
 Uninstall thus either sees a stoppable session or finishes before that start reads `current`. A version still in
-use (the previous `tg-usbd`, an init service that keeps its version open and is not stopped,
+use (by a `tg-usbd` from before it ran from memory: an init service that is not stopped,
 since that would cut USB and ADB) stays on `/vendor`; it no longer runs and is never started
 again, and the next install deletes it. With `current` gone, the host's next uninstall runs a
 copy of a leftover version's own `tgd` from `/data/local/tmp/tinkerglass-tgd.<hex>` (an older `tgd` run from `/vendor`
@@ -521,7 +527,9 @@ programs can be connected at once (the web app and eyepiece-pc). Values: `contra
   `boot.rc` sets (none before 0.5.0), so a host's newer server judges an older install right;
   the web app shows it as "Restart the goggles once". After a revert across a layout change the
   older `tgd` cannot tell: power-cycle once.
-- **`tg-usbd` outlives sessions.** `tgd stop` leaves it alone. If it dies the functions pause
+- **`tg-usbd` outlives sessions.** `tgd stop` leaves it alone. It outlives updates too, so it
+  runs from a copy of itself in memory: from its file it kept the version it was started from on
+  `/vendor` until a restart, and a second update made three. If it dies the functions pause
   (`no_disconnect`); init restarts it, the kernel then unbinds the gadget, and the new `tg-usbd`
   binds the mode again (about 2 s without USB).
 

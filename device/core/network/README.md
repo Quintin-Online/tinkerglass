@@ -71,7 +71,7 @@ tg dev open network                               # the switch: starts the link,
 With `channel` at `auto`, the default, each start of the hotspot scans once (0.6 s, measured) and takes the channel from
 1 to 11 with the lowest cost; 12 and 13 are not allowed everywhere, so only a set channel uses them. The log line names
 the channel, every cost and whether the scan worked. A running hotspot is never moved. A channel you have set is used as
-it is, without a scan.
+it is, without a scan. If the scan fails, the hotspot starts on 1.
 
 - **On the same channel** as another network the two take turns: that costs little.
 - **1 to 3 channels beside it** neither hears the other's frames and both lose them: that costs 3 to 1 times as much, the
