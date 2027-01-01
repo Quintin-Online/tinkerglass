@@ -37,12 +37,14 @@ static long tmo(const char *env, long dflt) {
 #define BYPASS_POLL_MS tmo("TG_TEST_BYPASS_MS", TG_LIMIT_BYPASS_POLL_MS)
 #define RESPAWN_MS tmo("TG_TEST_RESPAWN_MS", 2000)
 #define STOCK_UI_WAIT_MS tmo("TG_TEST_STOCK_WAIT_MS", TG_LIMIT_STOCK_UI_WAIT_S * 1000L)
+#define LOCK_WAIT_MS tmo("TG_TEST_LOCK_MS", 1000)
 #else
 #define HEALTH_CHECK_MS (TG_LIMIT_HEALTH_CHECK_S * 1000L)
 #define UI_SETTLE_MS (TG_LIMIT_UI_SETTLE_S * 1000L)
 #define BYPASS_POLL_MS TG_LIMIT_BYPASS_POLL_MS
 #define RESPAWN_MS 2000
 #define STOCK_UI_WAIT_MS (TG_LIMIT_STOCK_UI_WAIT_S * 1000L)
+#define LOCK_WAIT_MS 1000
 #endif
 
 static volatile sig_atomic_t g_term;
@@ -85,15 +87,20 @@ static void boot_ok(const char *what) {
 
 static int g_lock_held;  /* another session holds session.lock: the screen is its, not ours to restore */
 
+/* A session holds the lock exclusively. Whoever asks for one (tgc_session_running: a host's status, tgd's own commands) shares it
+ * for an instant, which must not cost a start: that one is waited for, a session is not. */
 static int acquire_lock(void) {
     char p[TGC_PATH_MAX];
     runf(p, sizeof p, "session.lock");
     int fd = open(p, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
     if (fd < 0) return -1;
-    if (flock(fd, LOCK_EX | LOCK_NB) < 0) {
-        g_lock_held = errno == EWOULDBLOCK;
-        close(fd);
-        return -1;
+    for (const int64_t end = tgc_mono_ms() + LOCK_WAIT_MS; flock(fd, LOCK_EX | LOCK_NB) < 0; tgc_sleep_ms(2)) {
+        g_lock_held = flock(fd, LOCK_SH | LOCK_NB) < 0 && errno == EWOULDBLOCK;
+        flock(fd, LOCK_UN);
+        if (g_lock_held || tgc_mono_ms() >= end) {
+            close(fd);
+            return -1;
+        }
     }
     return fd;   /* held for the life of the session */
 }
@@ -650,12 +657,13 @@ static int session(int boot, int detach, int handover) {
     int lock = acquire_lock();
     if (lock < 0) {
         idx_free(&x);
+        const char *why = g_lock_held ? "a session is already running" : "cannot take the session lock";
         if (boot) boot_trigger_ensure();    /* a manual session holds it, retry next boot */
-        if (detach) {                       /* dji_services' channel runs every command twice */
-            tgc_log('I', "tgd", "start: a session is already running");
+        if (boot || detach) {               /* dji_services' channel runs every command twice */
+            tgc_log(g_lock_held ? 'I' : 'E', "tgd", "%s: %s", mode, why);
             return 0;
         }
-        return boot ? 0 : tgd_fail("a session is already running");
+        return tgd_fail("%s", why);
     }
     runf(p, sizeof p, TG_FILE_SESSION);
     if (unlink(p) < 0 && errno != ENOENT) return tgd_fail("cannot clear the previous session report");

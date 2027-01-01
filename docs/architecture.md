@@ -322,7 +322,8 @@ A new `tgd` hands over. Before the switch the supervisor compares the sha256 of 
 (`/proc/self/exe`) with the new version's `bin/tgd`. When they differ it stops the UI, the hub
 and the apps as for a switch and execs the new `tgd start`: the same pid, so init's service,
 the session lock and core.link's view of the session stay; its descriptors are close-on-exec,
-so the new `tgd` takes the locks again. The new `tgd` starts the new UI at once (the old one is
+so the new `tgd` takes the locks again (every start waits up to 1 s for a program that only asks whether a session runs,
+which shares the lock for an instant; a session, which holds it exclusively, refuses it at once). The new `tgd` starts the new UI at once (the old one is
 past its settle time). `--handover` tells it that no UI runs: a stop asked for during the switch
 is not stale for it, and when it does not start (that stop, a failure) it starts
 the stock UI. This is what lets an update over a session's connection (the USB link) change `tgd` without ADB:

@@ -23,6 +23,12 @@ export function buildHostTgd(repo: string, out: string, platform?: string): void
   ], { stdio: "inherit" });
 }
 
+/** asks.c: programs that ask for a session while one starts. */
+export function buildAsks(repo: string, out: string): void {
+  execFileSync("cc", ["-DTG_HOST", "-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-Wno-format-truncation", "-I", join(repo, "device/sdk"), "-I", join(repo, "device/runtime/common"),
+    "-o", out, join(repo, "device/runtime/tgd/test/asks.c"), join(repo, "device/runtime/common/tgc.c")], { stdio: "inherit" });
+}
+
 /** DJI's message tool as core.hub's clock program runs it, for fake goggles whose clock is
  *  $TG_ROOT/clock ("UTC_SECONDS ZONE_MIN", 1700000000 at UTC+2 to begin with); behaviour from
  *  $TG_TEST_TOOL: ok, silent, hang, refuse, stuck, taken (its bus address). */

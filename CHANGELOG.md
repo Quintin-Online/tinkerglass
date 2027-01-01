@@ -396,6 +396,8 @@ Newest first.
 
 ### tgd
 
+- A start is no longer refused with "a session is already running" when a host asks for the status at that very moment. In an update
+  that brings a new `tgd` this could leave the goggles without any UI until the host restarted the session.
 - The battery is found in DJI's log also when other lines fill its last 64 KiB, and a report still
   being written is skipped.
 
