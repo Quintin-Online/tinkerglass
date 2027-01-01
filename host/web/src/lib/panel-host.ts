@@ -100,7 +100,9 @@ export class PanelSession {
   private closing: Promise<void> | null = null;
   private streamReading = false;
   private streamWriting = false;
-  private capture: { id: number; source: PanelCaptureSource; reader: ReadableStreamDefaultReader<VideoFrame>; inFlight: number; bitmaps: boolean } | null = null;
+  private capture: { id: number; source: PanelCaptureSource; reader: ReadableStreamDefaultReader<VideoFrame>; inFlight: number; bitmaps: boolean;
+    /** A copy of the newest frame sent as it is, until the panel takes one: a still screen gives no second frame to send as a bitmap. */
+    unconfirmed: VideoFrame | null; direct: boolean } | null = null;
   /** The capture whose start is waiting for the browser, and whether the panel stopped it meanwhile. */
   private captureOpening: number | null = null;
   private captureCancelled = false;
@@ -251,7 +253,7 @@ export class PanelSession {
         } finally { this.captureOpening = null; }
         if (this.closed) { source.stop(); throw new Error("panel closed"); }
         if (this.captureCancelled) { source.stop(); throw new Error("capture stopped"); }
-        this.capture = { id: id as number, source, reader: source.frames.getReader(), inFlight: 0, bitmaps: false };
+        this.capture = { id: id as number, source, reader: source.frames.getReader(), inFlight: 0, bitmaps: false, unconfirmed: null, direct: false };
         void this.pump(this.capture);
         // the panel's clock differs from this page's: it needs the origin to compare frame timestamps
         return { frameRate: source.frameRate, timeOrigin: performance.timeOrigin };
@@ -276,11 +278,15 @@ export class PanelSession {
         if (capture.inFlight >= MAX_CAPTURE_IN_FLIGHT) { value.close(); continue; }
         try {
           if (capture.bitmaps) {
+            this.forget(capture);
             const { timestamp, duration } = value, bitmap = await createImageBitmap(value);
             value.close();
             if (this.capture !== capture) { bitmap.close(); break; }
             this.emit({ version: 1, event: "capture.frame", capture: capture.id, frame: bitmap, timestamp, duration }, [bitmap]);
-          } else this.emit({ version: 1, event: "capture.frame", capture: capture.id, frame: value }, [value]);
+          } else {
+            if (!capture.direct) { this.forget(capture); capture.unconfirmed = value.clone(); }
+            this.emit({ version: 1, event: "capture.frame", capture: capture.id, frame: value }, [value]);
+          }
         } catch (error) { value.close(); throw error; }
         capture.inFlight++;
       }
@@ -293,19 +299,42 @@ export class PanelSession {
   /** The panel could not take the frames as they are (some browsers refuse a screen capture's frames across the sandbox): send bitmaps. */
   useBitmaps(id: unknown): void {
     if (!this.capture || this.capture.id !== id) return;
-    this.capture.bitmaps = true;
-    this.capture.inFlight = 0;
+    const capture = this.capture, frame = capture.unconfirmed;
+    capture.bitmaps = true;
+    capture.inFlight = 0;
+    if (frame) void this.resend(capture, frame);
+  }
+
+  /** The refused frame again, as a bitmap, unless a newer one goes first. */
+  private async resend(capture: NonNullable<PanelSession["capture"]>, frame: VideoFrame): Promise<void> {
+    try {
+      const { timestamp, duration } = frame, bitmap = await createImageBitmap(frame);
+      if (this.capture !== capture || capture.unconfirmed !== frame) { bitmap.close(); return; }
+      this.forget(capture);
+      this.emit({ version: 1, event: "capture.frame", capture: capture.id, frame: bitmap, timestamp, duration }, [bitmap]);
+      capture.inFlight++;
+    } catch { /* the panel went away, or the frame cannot be read: the next one may */ }
+  }
+
+  private forget(capture: NonNullable<PanelSession["capture"]>): void {
+    capture.unconfirmed?.close();
+    capture.unconfirmed = null;
   }
 
   /** The panel received a frame of this capture. */
   frameReceived(id: unknown): void {
-    if (this.capture && this.capture.id === id && this.capture.inFlight > 0) this.capture.inFlight--;
+    const capture = this.capture;
+    if (!capture || capture.id !== id) return;
+    if (capture.inFlight > 0) capture.inFlight--;
+    // it takes the frames as they are: no more copies
+    if (!capture.bitmaps) { capture.direct = true; this.forget(capture); }
   }
 
   private stopCapture(): void {
     const capture = this.capture;
     if (!capture) return;
     this.capture = null;
+    this.forget(capture);
     capture.source.stop();
     void capture.reader.cancel().catch(() => {});
   }
