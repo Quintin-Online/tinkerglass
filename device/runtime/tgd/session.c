@@ -184,21 +184,33 @@ static void mod_of_path(const char *path, char *out, size_t n) {
     snprintf(out, n, "unknown");
 }
 
+/* Whether the loader's crash record is of this UI, not of a child it forked, which has the loader's handler too. `at` is
+ * when, left alone where the record does not say (a loader from before the record said whose it is). */
+static int crash_of(const char *record, pid_t ui, long long *at) {
+    int pid;
+    long long t;
+    if (sscanf(record, TGC_CRASH_FMT, &pid, &t) != 2) return 1;
+    *at = t;
+    return pid == ui;
+}
+
 /* Most likely culprit of a death: the module whose init was running, else the
- * library the crash address was in. */
-static void find_suspect(char *suspect, size_t n, char *detail, size_t dn) {
-    char p[TGC_PATH_MAX], buf[512];
+ * library the crash address was in, else (no crash) the module that did not start. */
+static void find_suspect(pid_t ui, char *suspect, size_t n, char *detail, size_t dn) {
+    char p[TGC_PATH_MAX], bc[512], buf[512];
+    long long at;
     snprintf(suspect, n, "unknown");
     detail[0] = 0;
     runf(p, sizeof p, TG_FILE_BREADCRUMB);
-    if (tgc_read(p, buf, sizeof buf) > 0 && !strncmp(buf, "init ", 5)) {
-        buf[strcspn(buf, "\n")] = 0;
-        mod_of_path(buf + 5, suspect, n);
-        snprintf(detail, dn, "died during init of %s", buf + 5);
+    if (tgc_read(p, bc, sizeof bc) <= 0) bc[0] = 0;
+    bc[strcspn(bc, "\n")] = 0;
+    if (!strncmp(bc, "init ", 5)) {
+        mod_of_path(bc + 5, suspect, n);
+        snprintf(detail, dn, "died during init of %s", bc + 5);
         return;
     }
     runf(p, sizeof p, TG_FILE_CRASH);
-    if (tgc_read(p, buf, sizeof buf) > 0) {
+    if (tgc_read(p, buf, sizeof buf) > 0 && crash_of(buf, ui, &at)) {
         buf[strcspn(buf, "\n")] = 0;
         char *lib = strstr(buf, "lib=");
         if (lib) {
@@ -207,7 +219,13 @@ static void find_suspect(char *suspect, size_t n, char *detail, size_t dn) {
             path[strcspn(path, " ")] = 0;
             mod_of_path(path, suspect, n);
         }
-        snprintf(detail, dn, "%s", buf);
+        const char *sig = strstr(buf, "sig=");
+        snprintf(detail, dn, "%s", sig ? sig : buf);
+        return;
+    }
+    if (!strncmp(bc, "refused ", 8)) {
+        mod_of_path(bc + 8, suspect, n);
+        snprintf(detail, dn, "%s did not start (see the log)", bc + 8);
     }
 }
 
@@ -217,9 +235,9 @@ static void describe(int status, char *out, size_t n) {
     else snprintf(out, n, "status 0x%x", status);
 }
 
-static void record_crash(const char *why) {
+static void record_crash(pid_t ui, const char *why) {
     char suspect[64], detail[400], p[TGC_PATH_MAX], ts[32], line[700];
-    find_suspect(suspect, sizeof suspect, detail, sizeof detail);
+    find_suspect(ui, suspect, sizeof suspect, detail, sizeof detail);
     tgc_iso_time(ts, sizeof ts, tgc_now_ms());
     snprintf(line, sizeof line, "%s %s; suspect=%s%s%s\n", ts, why, suspect, detail[0] ? "; " : "", detail);
     statef(p, sizeof p, TG_FILE_LAST_CRASH);
@@ -483,6 +501,68 @@ static int is_healthy(pid_t child, int expected, char *report, size_t n) {
     report[strcspn(report, "\n")] = 0;
     return field(report, "pid") == child && field(report, "loaded") == expected &&
            field(report, "expected") == expected;
+}
+
+/* How long a crashed UI may take to end: 4.8 s on the goggles (measured). */
+#ifdef TG_HOST
+#define DYING_MS tmo("TG_TEST_DYING_MS", 15000L)
+#else
+#define DYING_MS 15000L
+#endif
+
+/* A thread of pid got a fatal signal (PF_SIGNALED in its flags, field 9 of stat, which the kernel sets before it dumps core). */
+static int killed(pid_t pid) {
+    char dir[64], p[PATH_MAX], st[1024];
+    snprintf(dir, sizeof dir, "/proc/%d/task", (int)pid);
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    int yes = 0;
+    struct dirent *e;
+    while (!yes && (e = readdir(d))) {
+        unsigned flags;
+        snprintf(p, sizeof p, "%s/%s/stat", dir, e->d_name);
+        if (e->d_name[0] == '.' || tgc_read(p, st, sizeof st) <= 0) continue;
+        const char *f = strrchr(st, ')');
+        yes = f && sscanf(f + 1, " %*c %*d %*d %*d %*d %*d %u", &flags) == 1 && flags & 0x400;
+    }
+    closedir(d);
+    return yes;
+}
+
+/* What is known of a UI whose end is being waited for. */
+typedef struct { pid_t pid; long long since; int step; } dying_t;
+
+/* The loader's handler recorded a crash of this UI lately. It writes that first, before the system's handler takes its time; it is
+ * cleared at every start of the UI. An older one the UI has outlived: a handler can take the fault and go on. */
+static int crash_recorded(const dying_t *d) {
+    char p[TGC_PATH_MAX], line[512];
+    long long at = d->since;
+    runf(p, sizeof p, TG_FILE_CRASH);
+    return tgc_read(p, line, sizeof line) >= 0 && crash_of(line, d->pid, &at) && tgc_mono_ms() - at < DYING_MS;
+}
+
+/* A UI that crashed is there until the system has written down why, and what it reported before says nothing then. Its end is a
+ * crash as at any other time, so this only waits for it. One that was killed and does not go is killed again, and then said to be
+ * stuck: the kernel has it, and no second UI may start beside it. */
+static int ui_dying(const char *mode, pid_t pid, dying_t *d) {
+    const long long now = tgc_mono_ms();
+    if (d->pid != pid) *d = (dying_t){ .pid = pid, .since = now };
+    const int dead = killed(pid);
+    if (!dead && !crash_recorded(d)) return 0;
+    if (d->step == 0) {
+        tgc_log('W', "tgd", "%s: dji_glasses (pid %d) is crashing at the health check, waiting for its end", mode, (int)pid);
+        d->step = 1;
+        d->since = now;
+    }
+    if (dead && d->step == 1 && now - d->since >= DYING_MS) {
+        tgc_log('W', "tgd", "%s: dji_glasses (pid %d) did not end, killing it", mode, (int)pid);
+        kill(pid, SIGKILL);
+        d->step = 2;
+    } else if (dead && d->step == 2 && now - d->since >= 2 * DYING_MS) {
+        record_crash(pid, "was killed and does not end, restart the goggles");
+        d->step = 3;
+    }
+    return 1;
 }
 
 /* The UI runs: every module is initialised (core.menu takes launch requests) and it draws. */
@@ -797,6 +877,7 @@ static int session(int boot, int detach, int handover) {
     pid_t self = getpid();
     int64_t window_start = tgc_mono_ms(), started;
     int crashes = 0, healthy = 0, rc = 0;
+    dying_t dying = { 0 };
     after_t after = {0};          /* apps for the UI a reload brings up, once it runs */
     /* boot: the attempt stays open until the first healthy UI or a host's stop or update. A
      * failure after that falls back to stock but does not count: a panic, a hang or a power cut
@@ -957,7 +1038,7 @@ static int session(int boot, int detach, int handover) {
                 unlink(p);
                 tgc_log('I', "tgd", "dji_glasses %s on request, restarting", why);
             } else {
-                record_crash(why);
+                record_crash(child, why);
                 if (tgc_mono_ms() - window_start > TG_LIMIT_CRASH_WINDOW_S * 1000LL) {
                     window_start = tgc_mono_ms();
                     crashes = 0;
@@ -980,6 +1061,7 @@ static int session(int boot, int detach, int handover) {
         }
         if (!healthy && tgc_mono_ms() - started >= HEALTH_CHECK_MS) {
             char report[300];
+            if (ui_dying(mode, child, &dying)) continue;
             if (is_healthy(child, expected, report, sizeof report)) {
                 healthy = 1;
                 /* a crash recorded before is history now (the log keeps it): hosts show
@@ -993,7 +1075,7 @@ static int session(int boot, int detach, int handover) {
             } else {
                 char why[400];
                 snprintf(why, sizeof why, "not healthy after %ld s (%s)", HEALTH_CHECK_MS / 1000, report);
-                record_crash(why);
+                record_crash(child, why);
                 cores_term_link(&cores);
                 stop_apps();
                 cores_term(&cores);

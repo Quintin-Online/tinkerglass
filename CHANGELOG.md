@@ -38,6 +38,7 @@ Newest first.
   with the flag. Only a mod whose metadata this version cannot read is removed, unless the install
   replaces it; the review says so.
 - The web app no longer says "plan" and "Preview".
+- `tg-usbd` runs from memory: an update without a restart leaves the old version off `/vendor`.
 - Start at power-on stands out on the overview until the goggles first started with it on.
 - `tg install` is the one install command: it takes what `tg mod plan` and `tg mod apply` took,
   shows the review and asks `[y/N]`. `--yes` installs without the question, `--dry-run` shows the
@@ -49,8 +50,10 @@ Newest first.
 - Start at power-on is on or off: `tg boot never` (the kill switch, `tgd safe on|off`) is removed, as
   `tg stop` and `tg boot off` do the same. "Turn off permanently" in the goggles' menu now stops the mods
   and turns start at power-on off. Goggles set to never count as off after the update.
+- A mod whose hook calls itself until the stack is full now leaves a crash record, so the web app and `tg status` can name it.
 - The web app's overview has one button, Stop tinkerglass or Start tinkerglass; Restart tinkerglass is
   under More.
+- When a module refuses to start, the failed start names it as the suspect, so the web app can offer an install without it.
 - The web app's install page lists the pending changes in a panel beside the mods, "When you apply", with Reset. One button
   applies them after the full check, and asks first when the check finds something the panel did not show.
 - The install page shows each mod as a card with one switch: on means the mod is on the goggles after Apply, and a coloured
@@ -68,6 +71,12 @@ Newest first.
 
 ### Web app and CLI
 
+- An update whose UI crashes in the last seconds before the health check is rolled back. The crashed process stays for about 5 s on
+  the goggles and passed the check; the previous version was then removed and start at power-on armed.
+- `tg stop` over USB comes back once the mods have stopped; before, a `tg start` right after it failed.
+- An update no longer leaves the goggles without mods when a phone or another ADB device is on the same PC. `tg` takes the goggles
+  among the ADB devices, and after the old session ended the same pair as before; it goes on looking for them, then starts the new
+  version, goes back to the previous one, or says what to type. Two pairs of goggles without `--serial` are an error at the start.
 - The banners at the top of the page can be closed; the browser remembers which ones.
 - The mods page without goggles chooses platform and version apart, filters by platform, shows
   G3/N3 badges and screenshots, and sorts by stars by default.
