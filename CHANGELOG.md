@@ -68,6 +68,7 @@ Newest first.
 
 ### Web app and CLI
 
+- `tg stop` over USB comes back once the mods have stopped; before, a `tg start` right after it failed.
 - An update no longer leaves the goggles without mods when a phone or another ADB device is on the same PC. `tg` takes the goggles
   among the ADB devices, and after the old session ended the same pair as before; it goes on looking for them, then starts the new
   version, goes back to the previous one, or says what to type. Two pairs of goggles without `--serial` are an error at the start.

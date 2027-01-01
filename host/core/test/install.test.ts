@@ -12,7 +12,7 @@ import { device, firmwareInfo } from "../src/contract.ts";
 import { connectAdb } from "../src/adblink.ts";
 import { LinkGoggles } from "../src/goggles.ts";
 import { Code, Role, Topic, type LinkEvent } from "../src/link.ts";
-import { install, reloadSession, setBootMode, startSession, uninstall, type InstallOpts, type Step } from "../src/install.ts";
+import { install, reloadSession, setBootMode, startSession, stopSession, uninstall, type InstallOpts, type Step } from "../src/install.ts";
 import { OtherModInstalledError } from "../src/other-mods.ts";
 import { isRunning, sessionView, waitHealthy, watchTiming } from "../src/session.ts";
 import { validateManifest } from "../src/mod/manifest.ts";
@@ -517,6 +517,20 @@ async function linkEndsWithTheSession() {
   };
   return { f, first };
 }
+
+test("a stop comes back when the session has stopped, so that a start right after it works", async () => {
+  const { f } = await linkEndsWithTheSession();
+  assert.match(await stopSession(f.g, f.opts()), /^stopped/);
+  assert.equal((await status(f))?.session.running, false);
+  assert.equal((await reloadSession(f.g, f.opts())).ok, true);
+});
+
+test("a stop whose goggles do not answer afterwards was accepted, and says that it is not known", async () => {
+  const { f } = await linkEndsWithTheSession();
+  const gone = f.opts({ relinkTimeoutMs: 300, reconnect: () => Promise.reject(new Error("adb not found")) });
+  assert.equal(await stopSession(f.g, gone), "stopping; whether they stopped is not known (adb not found)");
+  await assert.rejects(stopSession(f.g, gone), /adb not found/, "but not when nothing took the stop");
+});
 
 test("an update whose link ends with the old session goes on looking for the goggles, and starts the new version", async () => {
   const { f } = await linkEndsWithTheSession();

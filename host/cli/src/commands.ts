@@ -639,9 +639,9 @@ deviceOptions(program.command("uninstall").description("remove tinkerglass from 
 const ARMED_NOTE = `armed. ${bootStartText("with tg boot on")}\ntg status shows the last boot.`;
 
 deviceOptions(program.command("stop").description("stop the mods; the stock UI comes back"))
-  .action(act<DeviceOpts>((r) => withGoggles(r, async ({ g }) => {
-    const s = await g.link.stop();
-    r.out(s.message || "stopped", { ok: true, message: s.message });
+  .action(act<DeviceOpts>((r) => withGoggles(r, async ({ g, firmware, o }) => {
+    const message = await backendOf(firmware(null)).stop(g, o(r.out)) || "stopped";
+    r.out(message, { ok: true, message });
     return 0;
   })));
 

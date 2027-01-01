@@ -94,6 +94,8 @@ const RELINK_MS = 30_000;
 /** The link in use, replaced when it goes (`reconnect`). */
 export class Conn {
   g: LinkGoggles;
+  /** the goggles accepted a stop that ends the link */
+  stopping = false;
   private readonly o: SessionOpts;
   constructor(g: LinkGoggles, o: SessionOpts) { this.g = g; this.o = o; }
 
@@ -131,9 +133,10 @@ export class Conn {
 
   /** Stop the session; over the USB link that ends the link (Code.ENDING: only accepted): wait
    *  until it went, reconnect (the web app: over ADB) and check that the session stopped. */
-  async stop(log: (s: string) => void): Promise<void> {
+  async stop(log: (s: string) => void): Promise<string> {
     const d = await (await this.reach()).link.stop(this.o.detail);
-    if (!d.ending) return;
+    if (!d.ending) return d.message;
+    this.stopping = true;
     log("the mods stop, and with them the USB link; reconnecting…");
     await linkGone(this.g, device.limits.ui_settle_s * 1000 + 15_000);
     await this.reach("stop", true);
@@ -142,10 +145,20 @@ export class Conn {
     for (;;) {
       const st = await this.status();
       if (!st) throw new Error("the stop could not be confirmed: the goggles report no installed version");
-      if (!st.session.running) return;
+      if (!st.session.running) return "stopped; the stock UI is back";
       if (Date.now() >= end) throw new Error("the session did not stop (see tg logs, or the Logs tab)");
       await sleep(STOP_POLL_MS);
     }
+  }
+}
+
+/** Stop the mods, and come back once they have: what follows at once (a start) would otherwise meet the old session's link, which
+ *  ends with it. Where nothing answers after that (no ADB), the stop was still accepted. */
+export async function stopSession(g: LinkGoggles, o: SessionOpts): Promise<string> {
+  const c = new Conn(g, { relinkTimeoutMs: 10_000, ...o });
+  try { return await c.stop(o.log); } catch (e) {
+    if (!c.down || !c.stopping) throw e;
+    return `stopping; whether they stopped is not known (${(e as Error).message})`;
   }
 }
 
