@@ -4,6 +4,8 @@
  *   dying handler <record> <ms>   as on the goggles: the loader's handler writes its record, the system's handler takes <ms>
  *   dying kernel <record> <ms>    as with a core dump handler on a PC: no record, the kernel holds the killed process
  *   dying survives <record> <ms>  a handler that takes the fault and goes on
+ *   dying old <record> <ms>       as handler, with the record of a loader that did not name the process
+ *   dying child <record> <ms>     a child of the UI crashed, which has the loader's handler too
  * How long the kernel holds one depends on the PC; here a tracer does it, at the stop before the exit. */
 #define _GNU_SOURCE
 #include <signal.h>
@@ -13,7 +15,10 @@
 #include <sys/prctl.h>
 #include <sys/ptrace.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
+
+#include "tgc.h"
 
 static void hold_exit(pid_t pid, int ready, unsigned us) {
     int st;
@@ -34,9 +39,13 @@ int main(int argc, char **argv) {
     if (strcmp(argv[1], "kernel")) {
         FILE *f = fopen(argv[2], "w");
         if (!f) return 1;
+        struct timespec t;
+        clock_gettime(CLOCK_BOOTTIME, &t);      /* tgc_mono_ms */
+        if (strcmp(argv[1], "old"))
+            fprintf(f, TGC_CRASH_FMT, (int)getpid() + !strcmp(argv[1], "child"), (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000);
         fputs("sig=11 pc=0x0 addr=0x0 lib=?\n", f);
         fclose(f);
-        if (!strcmp(argv[1], "survives")) for (;;) pause();
+        if (!strcmp(argv[1], "survives") || !strcmp(argv[1], "child")) for (;;) pause();
         usleep(us);
     } else {
         int p[2];

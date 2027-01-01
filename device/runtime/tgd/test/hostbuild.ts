@@ -159,10 +159,10 @@ export function fakeMem(dir: string, words: Record<number, number>) {
  *  switch, tgd reads the mode from the kernel's own file. */
 /** dying.c for a fake UI in mode report-then-crash. */
 export function buildDying(repo: string, dir: string): void {
-  execFileSync("cc", ["-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-o", join(dir, "dying"), join(repo, "device/runtime/tgd/test/dying.c")], { stdio: "inherit" });
+  execFileSync("cc", ["-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-I", join(repo, "device/sdk"), "-I", join(repo, "device/runtime/common"), "-o", join(dir, "dying"), join(repo, "device/runtime/tgd/test/dying.c")], { stdio: "inherit" });
 }
 /** What to write to ui.crash: how it dies, for how long it stays (longer than the health check takes, by default). */
-export const dying = (dir: string, how: "handler" | "kernel" | "survives", ms = 2000) => `${how} ${join(dir, "data/tinkerglass/run/crash")} ${ms}\n`;
+export const dying = (dir: string, how: "handler" | "kernel" | "survives" | "old" | "child", ms = 2000) => `${how} ${join(dir, "data/tinkerglass/run/crash")} ${ms}\n`;
 
 export function makeFakeRoot(dir: string): void {
   mkdirSync(join(dir, "vendor/etc"), { recursive: true });   // stock; tgd never creates it

@@ -196,7 +196,8 @@ static void find_suspect(char *suspect, size_t n, char *detail, size_t dn) {
             path[strcspn(path, " ")] = 0;
             mod_of_path(path, suspect, n);
         }
-        snprintf(detail, dn, "%s", buf);
+        const char *sig = strstr(buf, "sig=");
+        snprintf(detail, dn, "%s", sig ? sig : buf);
     }
 }
 
@@ -474,8 +475,7 @@ static int is_healthy(pid_t child, int expected, char *report, size_t n) {
            field(report, "expected") == expected;
 }
 
-/* How long a crash the loader recorded may take to end the UI. A handler can also take the fault and go on: one that still
- * runs after this has. */
+/* How long a crashed UI may take to end: 4.8 s on the goggles (measured). */
 #ifdef TG_HOST
 #define DYING_MS tmo("TG_TEST_DYING_MS", 15000L)
 #else
@@ -501,15 +501,45 @@ static int killed(pid_t pid) {
     return yes;
 }
 
-/* A UI that crashed is there until the system has written down why: 4.8 s on the goggles (measured). What it reported
- * before says nothing then. since: when this was first asked with a recorded crash (0: not yet), for one that survives it. */
-static int ui_dying(pid_t pid, long long *since) {
-    char p[TGC_PATH_MAX];
-    if (killed(pid)) return 1;
-    runf(p, sizeof p, TG_FILE_CRASH);       /* the loader's handler writes it first; cleared at every start of the UI */
-    if (!tgc_exists(p)) return 0;
-    if (!*since) *since = tgc_mono_ms();
-    return tgc_mono_ms() - *since < DYING_MS;
+/* What is known of a UI whose end is being waited for. */
+typedef struct { pid_t pid; long long since; int step; } dying_t;
+
+/* The loader's handler recorded a crash of this UI lately. It writes that first, before the system's handler takes its time; it is
+ * cleared at every start of the UI. An older one the UI has outlived: a handler can take the fault and go on. */
+static int crash_recorded(const dying_t *d) {
+    char p[TGC_PATH_MAX], line[512];
+    int pid;
+    long long at;
+    runf(p, sizeof p, TG_FILE_CRASH);
+    if (tgc_read(p, line, sizeof line) < 0) return 0;
+    if (sscanf(line, TGC_CRASH_FMT, &pid, &at) == 2) {
+        if (pid != d->pid) return 0;
+    } else at = d->since;       /* a loader from before the record said so */
+    return tgc_mono_ms() - at < DYING_MS;
+}
+
+/* A UI that crashed is there until the system has written down why, and what it reported before says nothing then. Its end is a
+ * crash as at any other time, so this only waits for it. One that was killed and does not go is killed again, and then said to be
+ * stuck: the kernel has it, and no second UI may start beside it. */
+static int ui_dying(const char *mode, pid_t pid, dying_t *d) {
+    const long long now = tgc_mono_ms();
+    if (d->pid != pid) *d = (dying_t){ .pid = pid, .since = now };
+    const int dead = killed(pid);
+    if (!dead && !crash_recorded(d)) return 0;
+    if (d->step == 0) {
+        tgc_log('W', "tgd", "%s: dji_glasses (pid %d) is crashing at the health check, waiting for its end", mode, (int)pid);
+        d->step = 1;
+        d->since = now;
+    }
+    if (dead && d->step == 1 && now - d->since >= DYING_MS) {
+        tgc_log('W', "tgd", "%s: dji_glasses (pid %d) did not end, killing it", mode, (int)pid);
+        kill(pid, SIGKILL);
+        d->step = 2;
+    } else if (dead && d->step == 2 && now - d->since >= 2 * DYING_MS) {
+        record_crash("was killed and does not end, restart the goggles");
+        d->step = 3;
+    }
+    return 1;
 }
 
 /* The UI runs: every module is initialised (core.menu takes launch requests) and it draws. */
@@ -808,8 +838,7 @@ static int session(int boot, int detach, int handover) {
     pid_t self = getpid();
     int64_t window_start = tgc_mono_ms(), started;
     int crashes = 0, healthy = 0, rc = 0;
-    pid_t dying = 0;            /* the UI whose end is being waited for */
-    long long dying_since = 0;
+    dying_t dying = { 0 };
     after_t after = {0};          /* apps for the UI a reload brings up, once it runs */
     /* boot: the attempt stays open until the first healthy UI or a host's stop or update. A
      * failure after that falls back to stock but does not count: a panic, a hang or a power cut
@@ -993,12 +1022,7 @@ static int session(int boot, int detach, int handover) {
         }
         if (!healthy && tgc_mono_ms() - started >= HEALTH_CHECK_MS) {
             char report[300];
-            if (dying != child) dying_since = 0;
-            if (ui_dying(child, &dying_since)) {    /* its end comes, and is a crash as at any other time */
-                if (dying != child) tgc_log('W', "tgd", "%s: dji_glasses (pid %d) is crashing at the health check, waiting for its end", mode, (int)child);
-                dying = child;
-                continue;
-            }
+            if (ui_dying(mode, child, &dying)) continue;
             if (is_healthy(child, expected, report, sizeof report)) {
                 healthy = 1;
                 /* a crash recorded before is history now (the log keeps it): hosts show

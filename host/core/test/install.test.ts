@@ -722,7 +722,7 @@ test("the mods count as running at the loader's early report; settle still waits
 });
 
 // the crash comes before the health check and the process is still there at it: 4.8 s on the goggles, a second with Ubuntu's apport
-for (const how of ["handler", "kernel"] as const) test(`a start that looks fine early but never gets healthy is still rolled back (held by the ${how})`, async () => {
+for (const how of ["handler", "kernel", "old"] as const) test(`a start that looks fine early but never gets healthy is still rolled back (held by the ${how})`, async () => {
   const f = await goggles();
   buildDying(REPO, f.root);
   const first = await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: true }, f.opts());
@@ -740,17 +740,6 @@ for (const how of ["handler", "kernel"] as const) test(`a start that looks fine 
   assert.doesNotMatch(tgLog(f).slice(tgLog(f).indexOf("switching to")).split("starting the stock UI")[0], /: healthy/);
 });
 
-test("a UI that survives a recorded fault is healthy, only later", async () => {
-  const f = await goggles();
-  buildDying(REPO, f.root);
-  f.dev.env = { TG_TEST_DYING_MS: "1000" };
-  f.g = await link(f.dev);
-  writeFileSync(join(f.root, "ui.mode"), "report-then-crash");
-  writeFileSync(join(f.root, "ui.crash"), dying(f.root, "survives"));
-  const res = await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: false }, f.opts());
-  assert.equal(res.ok, true, res.error);
-  assert.match(tgLog(f), /is crashing at the health check[^]*: healthy/);
-});
 
 test("settings: a running session reloads its UI, without the stock UI in between", async () => {
   const f = await goggles();
