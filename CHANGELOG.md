@@ -53,6 +53,7 @@ Newest first.
 - A mod whose hook calls itself until the stack is full now leaves a crash record, so the web app and `tg status` can name it.
 - The web app's overview has one button, Stop tinkerglass or Start tinkerglass; Restart tinkerglass is
   under More.
+- When a module refuses to start, the failed start names it as the suspect, so the web app can offer an install without it.
 - The web app's install page lists the pending changes in a panel beside the mods, "When you apply", with Reset. One button
   applies them after the full check, and asks first when the check finds something the panel did not show.
 - The install page shows each mod as a card with one switch: on means the mod is on the goggles after Apply, and a coloured
@@ -74,6 +75,10 @@ Newest first.
   not installed is an error instead of "started".
 - When an installed mod was built with a newer SDK than the tinkerglass being installed, the error names the mod, and `tg install`
   the option that leaves it out.
+- A UI that crashes in the last seconds before the health check no longer passes it as healthy.
+- `tg stop` over USB comes back once the mods have stopped; before, a `tg start` right after it failed.
+- An update no longer leaves the goggles without mods when a phone or another ADB device is on the same PC: `tg` finds the
+  same pair again, or says what to type. Two pairs of goggles without `--serial` are an error at the start.
 - The banners at the top of the page can be closed; the browser remembers which ones.
 - The mods page without goggles chooses platform and version apart, filters by platform, shows
   G3/N3 badges and screenshots, and sorts by stars by default.
@@ -411,6 +416,8 @@ Newest first.
 
 ### tgd
 
+- A start is no longer refused with "a session is already running" when a host asks for the status at that very moment. In an update
+  that brings a new `tgd` this could leave the goggles without any UI until the host restarted the session.
 - The battery is found in DJI's log also when other lines fill its last 64 KiB, and a report still
   being written is skipped.
 
