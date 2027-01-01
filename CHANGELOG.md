@@ -70,6 +70,7 @@ Newest first.
 
 ### Web app and CLI
 
+- A UI that crashes in the last seconds before the health check no longer passes it as healthy.
 - `tg stop` over USB comes back once the mods have stopped; before, a `tg start` right after it failed.
 - An update no longer leaves the goggles without mods when a phone or another ADB device is on the same PC: `tg` finds the
   same pair again, or says what to type. Two pairs of goggles without `--serial` are an error at the start.

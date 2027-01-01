@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fakeMem, MEM_A, MEM_B } from "./hostbuild.ts";
+import { buildDying, dying, fakeMem, MEM_A, MEM_B } from "./hostbuild.ts";
 import { leftovers } from "../../../../host/leftovers.ts";
-import { TGD, makeRoot, type Root, type StageFile, stage, tgd, read, ctl, until, session, killUi, exited, installArmed, CACHE, triggerFiles, triggerPresent, memWord, describe, test } from "./tgd.fixture.ts";
+import { REPO, TGD, makeRoot, type Root, type StageFile, stage, tgd, read, ctl, until, session, killUi, exited, installArmed, CACHE, triggerFiles, triggerPresent, memWord, describe, test } from "./tgd.fixture.ts";
 
 // ---- boot and sessions ---------------------------------------------------------
 
@@ -401,6 +401,59 @@ describe("boot", () => {
     assert.match(crash, /signal 11; suspect=bad; died during init/);
     assert.match(read(r, "data/tinkerglass/state/last_boot"), /crash loop/);
     assert.equal(read(r, "data/tinkerglass/state/attempts").trim(), "1");
+  });
+
+  test("a boot whose UI is crashing at the health check is not a good one", async () => {
+    const r = makeRoot();
+    installArmed(r);
+    buildDying(REPO, r.dir);
+    writeFileSync(join(r.dir, "ui.mode"), "report-then-crash");
+    writeFileSync(join(r.dir, "ui.crash"), dying(r.dir, "handler"));
+    assert.equal(await exited(session(r, "boot")), 1);
+    assert.match(read(r, "data/tinkerglass/state/last_boot"), /crash loop/);
+    assert.equal(read(r, "data/tinkerglass/state/attempts").trim(), "1");
+  });
+
+  /** A session (not a boot) whose UI reports healthy modules at once and then does as `how` says; the log up to `end`. `held` comes before that:
+   *  what last_crash says once the log has it. */
+  async function crashing(how: Parameters<typeof dying>[1], ms: number, dyingMs: number, end: RegExp, held?: RegExp) {
+    const r = makeRoot();
+    installArmed(r);
+    buildDying(REPO, r.dir);
+    r.env.TG_TEST_DYING_MS = String(dyingMs);
+    writeFileSync(join(r.dir, "ui.mode"), "report-then-crash");
+    writeFileSync(join(r.dir, "ui.crash"), dying(r.dir, how, ms));
+    const c = session(r, "start"), log = () => read(r, "data/tinkerglass/log/tinkerglass.log");
+    try {
+      if (held) await until(() => held.test(log()), 15_000);
+      const last = held && read(r, "data/tinkerglass/state/last_crash");
+      await until(() => end.test(log()), 15_000);
+      return { log: log(), last };
+    }
+    finally { rmSync(join(r.dir, "ui.mode")); c.kill("SIGTERM"); await exited(c); }
+  }
+
+  test("a fault that the UI outlived costs nothing at the health check", async () => {
+    const { log } = await crashing("survives", 0, 500, /: healthy/);
+    assert.doesNotMatch(log, /is crashing/);
+  });
+
+  test("a fault shortly before the health check that the UI outlives: healthy a little later", async () => {
+    const { log } = await crashing("survives", 0, 2500, /: healthy/);
+    assert.match(log, /is crashing at the health check[^]*: healthy/);
+  });
+
+  test("a crash of a child of the UI says nothing about the UI", async () => {
+    const { log } = await crashing("child", 0, 60_000, /: healthy/);
+    assert.doesNotMatch(log, /is crashing/);
+  });
+
+  test("a killed UI that does not end is killed again, then said to be stuck, and nothing starts beside it until it is gone", async () => {
+    const { log, last } = await crashing("kernel", 6000, 700, /killed by signal 11/, /does not end/);
+    assert.match(log, /is crashing at the health check[^]* did not end, killing it[^]*was killed and does not end, restart the goggles[^]*dji_glasses killed by signal 11/);
+    assert.equal(log.match(/does not end/g)?.length, 1, "said once");
+    assert.equal(log.split("killed by signal 11")[0].match(/starting dji_glasses/g)?.length, 1);
+    assert.match(last!, /was killed and does not end, restart the goggles/, "hosts can show it while it is stuck");   // its end writes another
   });
 
   test("a crash loop after the boot was healthy falls back to stock but is not counted", async () => {
