@@ -71,6 +71,10 @@ Newest first.
 
 ### Web app and CLI
 
+- `tg dev open network` starts the network switch again (it is core.network's since the move), and `tg dev open` with an app that is
+  not installed is an error instead of "started".
+- When an installed mod was built with a newer SDK than the tinkerglass being installed, the error names the mod, and `tg install`
+  the option that leaves it out.
 - A UI that crashes in the last seconds before the health check no longer passes it as healthy.
 - `tg stop` over USB comes back once the mods have stopped; before, a `tg start` right after it failed.
 - An update no longer leaves the goggles without mods when a phone or another ADB device is on the same PC: `tg` finds the
@@ -159,6 +163,7 @@ Newest first.
 - `network toggle up|down` and `network_mdns toggle up|down` set a switch instead of flipping it; a launch request for the entry with that argument (`device.network.entry`, `mdns_entry`) is how the web app presses them.
 - The hotspot's 2.4 GHz channel is `auto` by default (it was 6): each start scans once and takes the least disturbed channel
   from 1 to 11 ([its README](device/core/network/README.md#automatic-channel)). A channel you have set stays and is not scanned for.
+- A change of core.network's settings is also announced under the Network mod's old id, so a web app from before follows it live.
 - core.link reports core.network's state in the control protocol's `Status.network` (the link, the mDNS name, the IPv4 addresses that are up, the hotspot's devices, why the last press failed), read from the module's run folder; a status event follows a change of it.
 - A core module may name its `platforms` (schema 3, with a `core.` id); the install leaves it out where they do not match.
 
