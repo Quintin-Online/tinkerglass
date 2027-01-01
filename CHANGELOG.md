@@ -38,6 +38,7 @@ Newest first.
   with the flag. Only a mod whose metadata this version cannot read is removed, unless the install
   replaces it; the review says so.
 - The web app no longer says "plan" and "Preview".
+- `tg-usbd` runs from memory: an update without a restart leaves the old version off `/vendor`.
 - Start at power-on stands out on the overview until the goggles first started with it on.
 - `tg install` is the one install command: it takes what `tg mod plan` and `tg mod apply` took,
   shows the review and asks `[y/N]`. `--yes` installs without the question, `--dry-run` shows the
@@ -49,6 +50,7 @@ Newest first.
 - Start at power-on is on or off: `tg boot never` (the kill switch, `tgd safe on|off`) is removed, as
   `tg stop` and `tg boot off` do the same. "Turn off permanently" in the goggles' menu now stops the mods
   and turns start at power-on off. Goggles set to never count as off after the update.
+- A mod whose hook calls itself until the stack is full now leaves a crash record, so the web app and `tg status` can name it.
 - The web app's overview has one button, Stop tinkerglass or Start tinkerglass; Restart tinkerglass is
   under More.
 - The web app's install page lists the pending changes in a panel beside the mods, "When you apply", with Reset. One button
@@ -59,6 +61,12 @@ Newest first.
   version you apply stays until you choose Update on its card; the browser remembers it.
 - The install page adds the mods that a chosen mod needs, and says before Apply which mods cannot be together or are missing.
   An update that does not fit the other mods is not included by itself; its card says why.
+- While goggles with tinkerglass are connected, the header has My goggles and Mods in place of App. What you chose under Mods stays
+  while you switch between them, and unsaved mod settings are asked about before you leave them.
+- On a phone, a bar at the bottom of the Mods page counts the pending changes and opens them as a sheet, and My goggles has a
+  dropdown in place of the list of mods.
+- An install that fails keeps the chosen changes, so they can be applied again. When a mod most likely caused it, or the mods
+  stopped after a crash, "Apply without" that mod switches it off on the Mods page, with the mods that need it.
 
 ### Web app and CLI
 
