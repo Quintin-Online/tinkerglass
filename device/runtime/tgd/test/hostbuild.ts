@@ -23,6 +23,12 @@ export function buildHostTgd(repo: string, out: string, platform?: string): void
   ], { stdio: "inherit" });
 }
 
+/** asks.c: programs that ask for a session while one starts. */
+export function buildAsks(repo: string, out: string): void {
+  execFileSync("cc", ["-DTG_HOST", "-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-Wno-format-truncation", "-I", join(repo, "device/sdk"), "-I", join(repo, "device/runtime/common"),
+    "-o", out, join(repo, "device/runtime/tgd/test/asks.c"), join(repo, "device/runtime/common/tgc.c")], { stdio: "inherit" });
+}
+
 /** tg-usbd for the host: ep0 of the functions under $TG_ROOT/dev/usb-ffs, properties as files in $TG_ROOT/props. */
 export function buildHostUsbd(repo: string, out: string): void {
   gen(repo, false);
